@@ -8,6 +8,8 @@ import PrayerAnsweredModal from '../../components/Modal/PrayerAnsweredModal';
 import { Colors } from '../../constants/colors';
 import { getPrayerRequests, thankPrayerRequest } from '../../services/prayers';
 
+import * as Notifications from 'expo-notifications';
+
 function formatTime(timeString) {
   if (!timeString) return '';
   const [hours, minutes] = timeString.split(':');
@@ -85,12 +87,33 @@ export default function RequestsScreen({ navigation }) {
     setModalVisible(true);
   }
 
+  async function cancelPrayerNotification(prayerId) {
+    try {
+      // Pega todas as notificações pendentes no celular
+      const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+      
+      // Procura qual delas pertence a esse pedido
+      for (const notification of scheduled) {
+        const data = notification.content?.data;
+        if (data && String(data.prayerId) === String(prayerId)) {
+          // Achou! Cancela o agendamento
+          await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+        }
+      }
+    } catch (error) {
+      console.log('Erro ao cancelar a notificação do pedido:', error);
+    }
+  }
+
   async function handleThank() {
     if (!selected) return;
 
     try {
       // 1. Faz a requisição pro backend confirmar o agradecimento
       await thankPrayerRequest(selected.id);
+
+      // ---> 3. ADICIONE ESTA LINHA AQUI PARA CANCELAR O ALARME <---
+      await cancelPrayerNotification(selected.id);
 
       // 2. Remove da lista atual imediatamente na UI
       setPedidos((prev) => prev.filter((p) => p.id !== selected.id));

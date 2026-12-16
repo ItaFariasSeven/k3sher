@@ -11,7 +11,7 @@ export default function SupportButton({ visible }) {
   // Se o botão não deve ficar visível (ex: nas telas de login), não renderiza nada
   if (!visible) return null;
 
-  const pixKey = "kjnsfjchbcksncbrjhcbsdcnwncrsjhcrskdskcj";
+  const pixKey = "4abe07bd-ecfe-4025-a04f-75cdc780d0fb";
 
   const copyToClipboard = async () => {
     await Clipboard.setStringAsync(pixKey);
@@ -66,7 +66,7 @@ export default function SupportButton({ visible }) {
             {/* Espaço do QR Code (Substitua a URL abaixo pela imagem do seu banco) */}
             <View style={styles.qrCodeContainer}>
               <Image 
-                source={{ uri: 'https://placehold.co/200x200/EEE/31343C?text=QR+Code+Aqui' }} 
+                source={require('../assets/qrcode/qrcodedoacao.png')} 
                 style={styles.qrCodeImage}
               />
             </View>

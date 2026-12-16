@@ -52,7 +52,7 @@ export default function LoginScreen({ navigation }) {
 };
   return (
     <ScreenContainer scrollable>
-      <HeaderLogo title="Seja bem vindo" subtitle="MESHULASH"/>
+      <HeaderLogo title="Seja bem vindo" subtitle="- MESHULASH -"/>
 
       <View style={styles.form}>
         <InputField

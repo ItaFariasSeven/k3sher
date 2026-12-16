@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
@@ -17,6 +17,8 @@ import AlarmConfigScreen from './src/screens/SecondaryScreen/AlarmConfigScreen';
 import AlarmRingingScreen from './src/screens/SecondaryScreen/AlarmRingingScreen';
 import AlarmSoundPickerScreen from './src/screens/SecondaryScreen/AlarmSoundPickerScreen';
 import * as ExpoInAppUpdates from 'expo-in-app-updates';
+
+import SupportButton from './src/components/SupportButton';
 
 const BACKEND_URL = 'https://k3sher.onrender.com'; 
 const socket = io(BACKEND_URL, {
@@ -67,6 +69,19 @@ function navigateToAlarmRinging(response, pendingResponseRef) {
 export default function App() {
 
   const pendingResponseRef = useRef(null);
+  const [currentRoute, setCurrentRoute] = useState('Login');
+
+  // Lista de telas onde o botão NÃO deve aparecer
+  const authRoutes = [
+    'Login', 
+    'RegisterStart', 
+    'EmailVerification', 
+    'RegisterComplete', 
+    'ForgotPassword', 
+    'ResetPassword'
+  ];
+  
+  const showSupportButton = !authRoutes.includes(currentRoute);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || __DEV__) {
@@ -146,7 +161,16 @@ export default function App() {
     <SafeAreaProvider>
       <NavigationContainer 
         ref={navigationRef} 
+        onStateChange={() => {
+          const routeName = navigationRef.current?.getCurrentRoute()?.name;
+          if (routeName) {
+            setCurrentRoute(routeName);
+          }
+        }}
         onReady={() => {
+          // Captura a rota inicial assim que estiver pronto
+          setCurrentRoute(navigationRef.current?.getCurrentRoute()?.name || 'Login');
+
           const pending = pendingResponseRef.current;
 
           if (pending) {
@@ -175,6 +199,10 @@ export default function App() {
           <Stack.Screen name="AlarmSoundPicker" component={AlarmSoundPickerScreen} />
         </Stack.Navigator>
       </NavigationContainer>
+
+      {/* Botão flutuante renderizado por cima do NavigationContainer */}
+      <SupportButton visible={showSupportButton} />
+      
     </SafeAreaProvider>
   );
 }

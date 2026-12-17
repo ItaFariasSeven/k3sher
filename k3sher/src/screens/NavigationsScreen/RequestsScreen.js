@@ -19,9 +19,13 @@ function formatTime(timeString) {
   return `${displayH}:${minutes} ${ampm}`;
 }
 
-function PedidoItem({ item, onAnswer }) {
+function PedidoItem({ item, onAnswer, onEdit }) {
   return (
-    <View style={styles.item}>
+    <TouchableOpacity 
+      style={styles.item} 
+      activeOpacity={0.7} 
+      onPress={() => onEdit(item)}
+    >
       <View style={styles.avatar}>
         <Ionicons name="person" size={18} color={Colors.white} />
       </View>
@@ -37,7 +41,11 @@ function PedidoItem({ item, onAnswer }) {
         <Text style={styles.time}>{formatTime(item.prayer_time)}</Text>
         <TouchableOpacity
           activeOpacity={0.7}
-          onPress={() => onAnswer(item)}
+          onPress={(e) => {
+            // Impede que o clique do checkbox propague para o botão principal e abra a edição
+            e.stopPropagation(); 
+            onAnswer(item);
+          }}
           style={[styles.checkbox, item.is_answered && styles.checkboxActive]}
         >
           {item.is_answered && (
@@ -45,7 +53,7 @@ function PedidoItem({ item, onAnswer }) {
           )}
         </TouchableOpacity>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 
@@ -95,6 +103,7 @@ export default function RequestsScreen({ navigation }) {
       // Procura qual delas pertence a esse pedido
       for (const notification of scheduled) {
         const data = notification.content?.data;
+        // Uso do String() para evitar erros de tipagem
         if (data && String(data.prayerId) === String(prayerId)) {
           // Achou! Cancela o agendamento
           await Notifications.cancelScheduledNotificationAsync(notification.identifier);
@@ -112,17 +121,17 @@ export default function RequestsScreen({ navigation }) {
       // 1. Faz a requisição pro backend confirmar o agradecimento
       await thankPrayerRequest(selected.id);
 
-      // ---> 3. ADICIONE ESTA LINHA AQUI PARA CANCELAR O ALARME <---
+      // 2. Cancela a notificação antiga para ela parar de tocar todo dia
       await cancelPrayerNotification(selected.id);
 
-      // 2. Remove da lista atual imediatamente na UI
+      // 3. Remove da lista atual imediatamente na UI
       setPedidos((prev) => prev.filter((p) => p.id !== selected.id));
 
-      // 3. Fecha o modal
+      // 4. Fecha o modal
       setModalVisible(false);
       setSelected(null);
 
-      // 4. Aguarda a animação do modal fechar antes de navegar
+      // 5. Aguarda a animação do modal fechar antes de navegar
       setTimeout(() => {
         navigation.navigate('Thanks');
       }, 200);
@@ -172,7 +181,12 @@ export default function RequestsScreen({ navigation }) {
         }
       >
         {pedidos.map((item) => (
-          <PedidoItem key={item.id} item={item} onAnswer={handleOpenAnswer} />
+          <PedidoItem 
+            key={item.id} 
+            item={item} 
+            onAnswer={handleOpenAnswer}
+            onEdit={(prayer) => navigation.navigate('AddPrayerRequest', { prayer })}
+          />
         ))}
       </ScrollView>
 

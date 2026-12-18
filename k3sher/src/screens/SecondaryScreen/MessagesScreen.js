@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useEffect  } from 'react';
-import { View, Text, FlatList, StyleSheet, Alert, ActivityIndicator  } from 'react-native';
+import React, { useState, useMemo, useEffect } from 'react';
+import { View, Text, FlatList, StyleSheet, Alert, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 
 // Importações dos dados e subcomponentes
@@ -8,7 +9,7 @@ import { PREDEFINED_MESSAGES } from '../../data/messages';
 import FilterPills from '../../components/FilterPills';
 import MessageCard from '../../components/MessageCard';
 
-export default function MessagesScreen() {
+export default function MessagesScreen({ navigation }) {
   const [selectedFilter, setSelectedFilter] = useState('Todos');
   const [messages, setMessages] = useState([]);
   const [categories, setCategories] = useState(['Todos']);
@@ -52,7 +53,15 @@ export default function MessagesScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
+        {/* Espaçador para manter o título perfeitamente centralizado */}
+        <View style={styles.headerSpacer} />
+
         <Text style={styles.headerTitle}>Mensagens prontas</Text>
+        
+        {/* Botão de Fechar */}
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
+          <Ionicons name="close" size={28} color="#262626" />
+        </TouchableOpacity>
       </View>
 
       {/* Componente de Filtros */}
@@ -100,19 +109,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#FAFAFA',
   },
   header: {
-    // backgroundColor: '#F5F3FF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
     paddingVertical: 16,
     paddingTop: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    // borderBottomWidth: 1,
-    // borderBottomColor: '#E5E7EB',
+  },
+  headerIcon: {
+    padding: 4,
+  },
+  headerSpacer: {
+    width: 36, // Mesma largura aproximada do ícone para balancear o título
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '700',
     color: '#262626',
-    // fontFamily: 'Inter',
   },
   loadingContainer: {
     flex: 1,

@@ -1,6 +1,8 @@
+import 'react-native-gesture-handler';
 import React, { useRef, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -16,6 +18,13 @@ import AddPrayerRequestScreen from './src/screens/SecondaryScreen/AddPrayerReque
 import AlarmConfigScreen from './src/screens/SecondaryScreen/AlarmConfigScreen';
 import AlarmRingingScreen from './src/screens/SecondaryScreen/AlarmRingingScreen';
 import AlarmSoundPickerScreen from './src/screens/SecondaryScreen/AlarmSoundPickerScreen';
+import IntercedeScreen from './src/screens/NavigationsScreen/IntercedeScreen';
+import CreateGroupScreen from './src/screens/IntercedeScreenSecondary/CreateGroupScreen';
+import GroupChatScreen from './src/screens/IntercedeScreenSecondary/GroupChatScreen';
+import JoinGroupScreen from './src/screens/IntercedeScreenSecondary/JoinGroupScreen';
+import UserScreen from './src/screens/SecondaryScreen/UserScreen';
+import MessagesScreen from './src/screens/SecondaryScreen/MessagesScreen';
+import GroupSettingsScreen from './src/screens/IntercedeScreenSecondary/GroupSettingScreen';
 import * as ExpoInAppUpdates from 'expo-in-app-updates';
 
 import SupportButton from './src/components/SupportButton';
@@ -158,9 +167,10 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <NavigationContainer 
-        ref={navigationRef} 
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <NavigationContainer 
+          ref={navigationRef} 
         onStateChange={() => {
           const routeName = navigationRef.current?.getCurrentRoute()?.name;
           if (routeName) {
@@ -197,6 +207,13 @@ export default function App() {
           <Stack.Screen name="AlarmConfig" component={AlarmConfigScreen} />
           <Stack.Screen name="AlarmRinging" component={AlarmRingingScreen} />
           <Stack.Screen name="AlarmSoundPicker" component={AlarmSoundPickerScreen} />
+          <Stack.Screen name="UserScreen" component={UserScreen} options={{ presentation: 'modal' }} />
+          <Stack.Screen name="IntercedeScreen" component={IntercedeScreen} />
+          <Stack.Screen name="CreateGroupScreen" component={CreateGroupScreen} options={{ presentation: 'modal' }} />
+          <Stack.Screen name="GroupChatScreen" component={GroupChatScreen} options={{ presentation: 'modal' }} />
+          <Stack.Screen name="JoinGroupScreen" component={JoinGroupScreen} options={{ presentation: 'modal' }} />
+          <Stack.Screen name="MessagesScreen" component={MessagesScreen} options={{ presentation: 'modal' }} />
+          <Stack.Screen name="GroupSettingsScreen" component={GroupSettingsScreen} options={{ presentation: 'modal' }} />
         </Stack.Navigator>
       </NavigationContainer>
 
@@ -204,5 +221,6 @@ export default function App() {
       <SupportButton visible={showSupportButton} />
       
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

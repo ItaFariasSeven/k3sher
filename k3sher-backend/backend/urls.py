@@ -28,4 +28,5 @@ urlpatterns = [
     path('api/prayers/', include('prayers.urls')),
     path('api/alarms/', include('alarms.urls')),
     path('api/messages/', include('messages_app.urls')),
+    path('api/groups/', include('groups.urls')),
 ]

@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'prayers',
     'alarms',
     'messages_app',
+    'groups',
 ]
 
 MIDDLEWARE = [

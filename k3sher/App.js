@@ -87,7 +87,11 @@ export default function App() {
     'EmailVerification', 
     'RegisterComplete', 
     'ForgotPassword', 
-    'ResetPassword'
+    'ResetPassword',
+    'GroupSettingsScreen',
+    'JoinGroupScreen',
+    'GroupChatScreen',
+    'CreateGroupScreen'
   ];
   
   const showSupportButton = !authRoutes.includes(currentRoute);

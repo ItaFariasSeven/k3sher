@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet, Alert, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -47,9 +47,16 @@ export default function GroupSettingsScreen({ route, navigation }) {
     try {
       setSaving(true);
       await updateGroupInfo(groupId, { name, description });
+      
+      // Atualiza o estado local para garantir
+      setGroup(prev => ({ ...prev, name, description }));
+      
+      // Alerta rápido e volta para o chat imediatamente
       Alert.alert('Sucesso', 'Informações do grupo atualizadas!');
+      navigation.goBack(); 
     } catch (error) {
-      Alert.alert('Erro', 'Não foi possível atualizar o grupo.');
+      const msg = error.response?.data?.detail || 'Não foi possível atualizar o grupo.';
+      Alert.alert('Erro', msg);
     } finally {
       setSaving(false);
     }
@@ -72,33 +79,54 @@ export default function GroupSettingsScreen({ route, navigation }) {
     ]);
   };
 
-  const handleLeaveGroup = () => {
-    Alert.alert('Sair do Grupo', 'Tem certeza que deseja sair deste grupo?', [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Sair', style: 'destructive', onPress: async () => {
+    const handleLeaveGroup = () => {
+        const message = 'Tem certeza que deseja sair deste grupo?';
+        
+        const executeLeave = async () => {
           try {
+            setLoading(true);
             await leaveGroup(groupId);
-            navigation.navigate('IntercedeScreen'); // Volta pra lista de grupos
+            navigation.navigate('IntercedeScreen'); 
           } catch (error) {
+            setLoading(false);
             Alert.alert('Erro', error.response?.data?.detail || 'Não foi possível sair do grupo.');
           }
-      }}
-    ]);
-  };
+        };
+
+        if (Platform.OS === 'web') {
+          if (window.confirm(message)) executeLeave();
+        } else {
+          Alert.alert('Sair do Grupo', message, [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Sair', style: 'destructive', onPress: executeLeave }
+          ]);
+        }
+    };
 
   const handleDeleteGroup = () => {
-    Alert.alert('Excluir Grupo', 'Esta ação não pode ser desfeita. Excluir grupo?', [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Excluir', style: 'destructive', onPress: async () => {
-          try {
-            await deleteGroup(groupId);
-            navigation.navigate('IntercedeScreen'); // Volta pra lista de grupos
-          } catch (error) {
-            Alert.alert('Erro', 'Não foi possível excluir o grupo.');
-          }
-      }}
-    ]);
+    const message = 'Esta ação não pode ser desfeita. Excluir grupo?';
+    
+    const executeDelete = async () => {
+      try {
+        setLoading(true);
+        await deleteGroup(groupId);
+        navigation.navigate('IntercedeScreen'); 
+      } catch (error) {
+        setLoading(false);
+        Alert.alert('Erro', error.response?.data?.detail || 'Não foi possível excluir o grupo.');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) executeDelete();
+    } else {
+      Alert.alert('Excluir Grupo', message, [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Excluir', style: 'destructive', onPress: executeDelete }
+      ]);
+    }
   };
+
 
   if (loading || !group) {
     return (

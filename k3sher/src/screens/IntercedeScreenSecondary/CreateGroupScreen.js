@@ -27,9 +27,9 @@ export default function CreateGroupScreen({ navigation }) {
         code: inviteCode
       });
       
-      Alert.alert('Sucesso', 'Grupo criado com sucesso!', [
-        { text: 'OK', onPress: () => navigation.goBack() }
-      ]);
+      // Dispara o alerta apenas como aviso e navega imediatamente sem esperar o "OK"
+      Alert.alert('Sucesso', 'Grupo criado com sucesso!');
+      navigation.navigate('NavBar', { screen: 'Intercede' });
     } catch (error) {
       console.log('Erro ao criar grupo', error);
       const msg = error.response?.data?.detail || 'Não foi possível criar o grupo. O código pode já estar em uso.';

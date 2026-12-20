@@ -19,9 +19,9 @@ export default function JoinGroupScreen({ navigation }) {
       setLoading(true);
       await joinGroup(code.trim().toUpperCase());
       
-      Alert.alert('Sucesso', 'Você entrou no grupo!', [
-        { text: 'OK', onPress: () => navigation.goBack() }
-      ]);
+      // Dispara o alerta apenas como aviso e navega imediatamente sem esperar o "OK"
+      Alert.alert('Sucesso', 'Você entrou no grupo!');
+      navigation.navigate('NavBar', { screen: 'Intercede' });
     } catch (error) {
       console.log('Erro ao entrar no grupo:', error);
       const msg = error.response?.data?.detail || 'Código inválido ou você já está neste grupo.';

@@ -27,7 +27,8 @@
         "WAKE_LOCK",
         "USE_EXACT_ALARM",
         "SCHEDULE_EXACT_ALARM",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "USE_FULL_SCREEN_INTENT"
       ]
     },
     "web": {

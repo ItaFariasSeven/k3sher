@@ -1,274 +1,170 @@
+import notifee, {
+  AndroidImportance,
+  AndroidCategory,
+  TriggerType,
+  RepeatFrequency,
+  AndroidVisibility
+} from '@notifee/react-native';
 import { Platform } from 'react-native';
-import * as Notifications from 'expo-notifications';
 
 const SOURCE = 'k3sher';
 
 function get24HourTime(alarm) {
   let hour = Number(alarm.hour);
   const minute = Number(alarm.minute);
-
   const period = String(alarm.period || 'am').toLowerCase();
-
-  if (!Number.isFinite(hour) || !Number.isFinite(minute)) {
-    throw new Error('Horário do alarme inválido.');
-  }
-
+  
   if (period === 'pm' && hour !== 12) hour += 12;
   if (period === 'am' && hour === 12) hour = 0;
-
+  
   return { hour, minute };
 }
 
-function formatDisplayTime(alarm) {
-  return `${String(alarm.hour).padStart(2, '0')}:${String(
-    alarm.minute
-  ).padStart(2, '0')} ${String(alarm.period).toUpperCase()}`;
-}
-
 export async function ensureNotificationPermission() {
-  if (Platform.OS === 'web') {
-    return false;
-  }
-
-  let permission = await Notifications.getPermissionsAsync();
-
-  let granted =
-    permission.granted ||
-    permission.ios?.status ===
-      Notifications.IosAuthorizationStatus.PROVISIONAL;
-
-  if (!granted) {
-    permission = await Notifications.requestPermissionsAsync();
-
-    granted =
-      permission.granted ||
-      permission.ios?.status ===
-        Notifications.IosAuthorizationStatus.PROVISIONAL;
-  }
-
-  return granted;
+  if (Platform.OS === 'web') return false;
+  // O Notifee cuida de pedir permissão no Android 13+ e iOS
+  const settings = await notifee.requestPermission();
+  return settings.authorizationStatus >= 1;
 }
 
 async function getChannelId(soundEnabled, vibrationEnabled) {
-  if (Platform.OS !== 'android') {
-    return undefined;
-  }
-
-  const channelId = [
-    'k3sher-alarm-v2',
-    soundEnabled ? 'sound' : 'silent',
-    vibrationEnabled ? 'vibration' : 'no-vibration',
-  ].join('-');
-
-  const channelConfig = {
-    name: 'Alarmes de oração',
-    importance: Notifications.AndroidImportance.MAX,
-
-    vibrationPattern: vibrationEnabled
-      ? [0, 250, 150, 250]
-      : [],
-
-    lightColor: '#006FFD',
-  };
-
-  // Som desativado: canal silencioso.
-  // Som ativado: o sistema utiliza o som padrão.
-  if (!soundEnabled) {
-    channelConfig.sound = null;
-  }
-
-  await Notifications.setNotificationChannelAsync(
-    channelId,
-    channelConfig
-  );
-
+  if (Platform.OS !== 'android') return undefined;
+  
+  const channelId = 'k3sher-alarms-fullscreen';
+  
+  await notifee.createChannel({
+    id: channelId,
+    name: 'Alarmes de oração (Tela Cheia)',
+    importance: AndroidImportance.HIGH,
+    vibration: vibrationEnabled,
+    sound: soundEnabled ? 'default' : undefined,
+    visibility: AndroidVisibility.PUBLIC,
+    bypassDnd: true, // Fura o modo Não Perturbe (essencial para alarmes)
+  });
+  
   return channelId;
 }
 
 export async function cancelAlarmNotifications(alarmId) {
   if (Platform.OS === 'web' || !alarmId) return;
-
-  const scheduled =
-    await Notifications.getAllScheduledNotificationsAsync();
-
-  const matching = scheduled.filter(notification => {
-    const data = notification.content?.data;
-
-    return (
-      data?.source === SOURCE &&
-      String(data?.alarmId) === String(alarmId)
-    );
-  });
-
-  await Promise.all(
-    matching.map(notification =>
-      Notifications.cancelScheduledNotificationAsync(
-        notification.identifier
-      )
-    )
+  
+  // Puxa todos os alarmes programados
+  const scheduled = await notifee.getTriggerNotificationIds();
+  
+  // Filtra apenas os IDs que pertencem a este alarme específico ou suas sonecas
+  const toCancel = scheduled.filter(id => 
+    id.startsWith(`alarm_${alarmId}_`) || id.startsWith(`snooze_${alarmId}`)
   );
-}
-
-async function getDeliveryMode() {
-  if (Platform.OS !== 'android') {
-    return undefined;
-  }
-
-  try {
-    const permission =
-      await Notifications.getExactAlarmPermissionsAsync();
-
-    return permission.granted
-      ? 'alarmClock'
-      : 'bestEffort';
-
-  } catch {
-    return 'bestEffort';
+  
+  if (toCancel.length > 0) {
+    await notifee.cancelTriggerNotifications(toCancel);
   }
 }
 
 export async function scheduleAlarmNotifications(alarm) {
-  if (Platform.OS === 'web') {
-    throw new Error(
-      'O agendamento de alarmes precisa ser testado em Android ou iOS.'
-    );
-  }
-
+  if (Platform.OS === 'web') return [];
+  
   if (!alarm.enabled) {
     await cancelAlarmNotifications(alarm.id);
     return [];
   }
 
-  const permission = await ensureNotificationPermission();
-
-  if (!permission) {
-    throw new Error(
-      'Permissão de notificações não concedida.'
-    );
-  }
-
-  const selectedDays = Array.isArray(alarm.days)
-    ? alarm.days
-    : [];
-
-  const activeDays = selectedDays
-    .map((active, index) => active ? index + 1 : null)
-    .filter(Boolean);
-
-  if (activeDays.length === 0) {
-    throw new Error('Nenhum dia da semana foi selecionado.');
-  }
-
+  await ensureNotificationPermission();
   await cancelAlarmNotifications(alarm.id);
 
   const { hour, minute } = get24HourTime(alarm);
+  const channelId = await getChannelId(alarm.soundEnabled !== false, alarm.vibrationEnabled !== false);
+  
+  // Mapeia os dias [true, false, true...] para [1, null, 3...]
+  const activeDays = Array.isArray(alarm.days) 
+    ? alarm.days.map((active, index) => active ? index + 1 : null).filter(Boolean) 
+    : [];
 
-  const displayTime = formatDisplayTime(alarm);
-
-  const channelId = await getChannelId(
-    alarm.soundEnabled !== false,
-    alarm.vibrationEnabled !== false
-  );
-
-  const delivery = await getDeliveryMode();
+  if (activeDays.length === 0) return [];
 
   const identifiers = [];
+  const now = new Date();
 
+  // O Notifee agenda por data exata. Precisamos calcular o próximo dia útil.
   for (const weekday of activeDays) {
+    const triggerDate = new Date();
+    triggerDate.setHours(hour, minute, 0, 0);
+
+    const targetDay = weekday - 1; // Notifee/JS usa 0 = Dom, 6 = Sab
+    let dayDiff = targetDay - now.getDay();
+    
+    // Se o dia já passou nesta semana (ou é hoje mas a hora já passou), joga pra semana que vem
+    if (dayDiff < 0 || (dayDiff === 0 && triggerDate.getTime() <= now.getTime())) {
+      dayDiff += 7;
+    }
+    triggerDate.setDate(triggerDate.getDate() + dayDiff);
+
+    // Gatilho de tempo repetindo toda semana
     const trigger = {
-      type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-      weekday,
-      hour,
-      minute,
+      type: TriggerType.TIMESTAMP,
+      timestamp: triggerDate.getTime(),
+      repeatFrequency: RepeatFrequency.WEEKLY,
+      alarmManager: { 
+        allowWhileIdle: true // Permite disparar mesmo no modo economia de energia
+      },
     };
 
-    if (Platform.OS === 'android') {
-      trigger.channelId = channelId;
-      trigger.delivery = delivery;
-    }
+    const id = `alarm_${alarm.id}_${weekday}`;
 
-    const identifier = await Notifications.scheduleNotificationAsync({
-      content: {
-        title: alarm.label || 'Hora de orar',
-        body: 'Chega de dormir! Vamos orar?',
-
-        ...(alarm.soundEnabled === false && {
-          sound: false,
-        }),
-
-        data: {
-          source: SOURCE,
-          kind: 'alarm',
-          alarmId: String(alarm.id),
-          label: alarm.label || 'Hora de orar',
-          displayTime,
-          snoozeCountUsed: 0,
-        },
+    await notifee.createTriggerNotification({
+      id,
+      title: alarm.label || 'Hora de orar',
+      body: 'Chega de dormir! Vamos orar?',
+      android: {
+        channelId,
+        category: AndroidCategory.ALARM,
+        importance: AndroidImportance.HIGH,
+        // A MÁGICA ACONTECE AQUI: Acorda a tela e abre o app sozinho!
+        fullScreenAction: { id: 'default' },
+        pressAction: { id: 'default' },
       },
+      data: {
+        source: SOURCE,
+        alarmId: String(alarm.id),
+        label: alarm.label || 'Hora de orar',
+        displayTime: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+      },
+    }, trigger);
 
-      trigger,
-    });
-
-    identifiers.push(identifier);
+    identifiers.push(id);
   }
-
+  
   return identifiers;
 }
 
-export async function scheduleSnoozeNotification({
-  alarmId,
-  minutes = 5,
-  label = 'Hora de orar',
-  displayTime = '',
-  snoozeCountUsed = 1,
-  soundEnabled = true,
-  vibrationEnabled = true,
-}) {
-  if (Platform.OS === 'web') {
-    throw new Error(
-      'A soneca precisa ser testada em um dispositivo móvel.'
-    );
-  }
-
-  const permission = await ensureNotificationPermission();
-
-  if (!permission) {
-    throw new Error('Permissão de notificações não concedida.');
-  }
-
-  const channelId = await getChannelId(
-    soundEnabled,
-    vibrationEnabled
-  );
+export async function scheduleSnoozeNotification({ alarmId, minutes = 5, label = 'Hora de orar', displayTime = '' }) {
+  if (Platform.OS === 'web') return;
+  
+  const channelId = await getChannelId(true, true);
+  const triggerDate = new Date(Date.now() + minutes * 60000);
 
   const trigger = {
-    type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-    seconds: Math.max(60, Number(minutes) * 60),
+    type: TriggerType.TIMESTAMP,
+    timestamp: triggerDate.getTime(),
+    alarmManager: { allowWhileIdle: true },
   };
 
-  if (Platform.OS === 'android') {
-    trigger.channelId = channelId;
-  }
-
-  return Notifications.scheduleNotificationAsync({
-    content: {
-      title: label,
-      body: `Hora de orar! Seu alarme foi adiado por ${minutes} minutos.`,
-
-      ...(soundEnabled === false && {
-        sound: false,
-      }),
-
-      data: {
-        source: SOURCE,
-        kind: 'snooze',
-        alarmId: String(alarmId),
-        label,
-        displayTime,
-        snoozeCountUsed,
-      },
+  await notifee.createTriggerNotification({
+    id: `snooze_${alarmId}`,
+    title: label,
+    body: `Soneca: alarme adiado por ${minutes} minutos.`,
+    android: {
+      channelId,
+      category: AndroidCategory.ALARM,
+      importance: AndroidImportance.HIGH,
+      fullScreenAction: { id: 'default' }, // Também acorda a tela sozinho!
+      pressAction: { id: 'default' },
     },
-
-    trigger,
-  });
+    data: {
+      source: SOURCE,
+      alarmId: String(alarmId),
+      label,
+      displayTime,
+    },
+  }, trigger);
 }

@@ -76,30 +76,34 @@ export default function UserScreen({ navigation }) {
   };
 
   const handleLogout = () => {
-    Alert.alert('Sair da conta', 'Tem certeza que deseja desconectar?', [
-      { text: 'Cancelar', style: 'cancel' },
-      { 
-        text: 'Sair', 
-        style: 'destructive', 
-        onPress: async () => {
-          try {
-            await logout();
-          } catch (error) {
-            console.error('Erro ao encerrar sessão:', error);
-            Alert.alert('Erro', 'Não foi possível encerrar a sessão.');
-            return;
-          }
-
-          navigation.getParent()?.reset({
-            index: 0,
-            routes: [{ name: 'Login' }],
-          }) ?? navigation.reset({
-            index: 0,
-            routes: [{ name: 'Login' }],
-          });
-        }
+    const executeLogout = async () => {
+      try {
+        await logout();
+        
+        // Força a navegação limpando o histórico e jogando para o Login
+        navigation.getParent()?.reset({
+          index: 0,
+          routes: [{ name: 'Login' }],
+        }) ?? navigation.reset({
+          index: 0,
+          routes: [{ name: 'Login' }],
+        });
+      } catch (error) {
+        console.error('Erro ao encerrar sessão:', error);
+        Alert.alert('Erro', 'Não foi possível encerrar a sessão.');
       }
-    ]);
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm('Tem certeza que deseja desconectar?')) {
+        executeLogout();
+      }
+    } else {
+      Alert.alert('Sair da conta', 'Tem certeza que deseja desconectar?', [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Sair', style: 'destructive', onPress: executeLogout }
+      ]);
+    }
   };
 
   const toggleExpand = () => {
@@ -133,11 +137,11 @@ export default function UserScreen({ navigation }) {
         
         {/* Cabeçalho com o Botão de Fechar */}
         <View style={styles.headerRow}>
-          <View style={styles.backButton} /> {/* Espaçador para manter o título no centro */}
-          <Text style={styles.screenTitle}>Perfil</Text>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
             <Ionicons name="close" size={28} color="#262626" />
           </TouchableOpacity>
+          <Text style={styles.screenTitle}>Perfil</Text>
+          <View style={styles.backButton} /> {/* Espaçador para manter o título no centro */}
         </View>
 
         {/* Área da Foto e Nomes */}
@@ -284,8 +288,8 @@ const styles = StyleSheet.create({
   backButton: {
     width: 32,
     height: 32,
-    // justifyContent: 'flex-end',
-    // alignItems: '',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
   },
   screenTitle: {
     fontSize: 18,

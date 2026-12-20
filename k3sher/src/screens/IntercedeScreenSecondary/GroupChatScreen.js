@@ -2,8 +2,11 @@ import React, { useState, useRef, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, FlatList, KeyboardAvoidingView, Platform, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import io from 'socket.io-client';
 import { Colors } from '../../constants/colors';
 import { getGroupMessages, sendGroupMessage } from '../../services/groups';
+
+const BACKEND_URL = 'https://k3sher.onrender.com'; 
 
 export default function GroupChatScreen({ route, navigation }) {
   const { group } = route.params || { group: { id: null, name: 'Grupo', participants: 0 } };
@@ -17,19 +20,37 @@ export default function GroupChatScreen({ route, navigation }) {
   useEffect(() => {
     if (group?.id) {
       loadMessages();
+      
+      // Conexão Socket.IO específica para a sala do Chat
+      const socket = io(BACKEND_URL, { transports: ['websocket'] });
+      
+      // Entra na "sala" do grupo para não receber mensagens de outros grupos
+      socket.emit('join_group', { group_id: group.id });
+      
+      // Escuta mensagens novas em tempo real
+      socket.on('nova_mensagem_grupo', (novaMensagem) => {
+        // Só adiciona se a mensagem for de outra pessoa (as suas já entram na hora do envio)
+        if (!novaMensagem.is_me) {
+          setMessages((prev) => [novaMensagem, ...prev]);
+        }
+      });
+
+      return () => {
+        socket.emit('leave_group', { group_id: group.id });
+        socket.disconnect();
+      };
     }
   }, [group?.id]);
 
   const loadMessages = async () => {
     try {
       const data = await getGroupMessages(group.id);
-      // Considerando que o backend devolve uma lista ou { results: [] }
-      setMessages(data.results || data);
+      let list = data.results || data;
       
-      // Rola para o final quando carregar a lista
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: false });
-      }, 300);
+      // Estilo WhatsApp: Com inverted={true}, a mensagem mais nova precisa ficar no topo do array (index 0).
+      // Se a sua API retorna em ordem decrescente (-created_at), não precisa fazer nada.
+      // Se retorna crescente, use: list = list.reverse();
+      setMessages(list);
     } catch (error) {
       console.log('Erro ao carregar mensagens:', error);
     } finally {
@@ -41,20 +62,32 @@ export default function GroupChatScreen({ route, navigation }) {
     if (!message.trim() || sending) return;
     
     const textToSend = message.trim();
-    setMessage(''); // Limpa o input instantaneamente para boa UX
+    setMessage(''); // Limpa o input instantaneamente para UX rápida
     setSending(true);
 
     try {
-      const novaMensagem = await sendGroupMessage(group.id, textToSend);
-      setMessages((prev) => [...prev, novaMensagem]);
+      // UX do WhatsApp: Cria a mensagem temporária na tela imediatamente (Otimismo de UI)
+      const tempMessage = {
+        id: `temp-${Date.now()}`,
+        text: textToSend,
+        is_me: true,
+        created_at: new Date().toISOString(),
+        read: false
+      };
       
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+      // Coloca no início da lista (índice 0)
+      setMessages((prev) => [tempMessage, ...prev]);
+      
+      // Envia para o banco
+      const novaMensagem = await sendGroupMessage(group.id, textToSend);
+      
+      // Substitui a mensagem temporária pela real que voltou da API (agora com ID real e status)
+      setMessages((prev) => prev.map(m => m.id === tempMessage.id ? novaMensagem : m));
     } catch (error) {
       console.log('Erro ao enviar mensagem:', error);
-      // Se falhar, devolve o texto para o usuário não perder o que digitou
-      setMessage(textToSend);
+      setMessage(textToSend); // Devolve o texto em caso de erro
+      // Remove a temporária da tela
+      setMessages((prev) => prev.filter(m => !m.id.toString().startsWith('temp-')));
     } finally {
       setSending(false);
     }
@@ -79,10 +112,7 @@ export default function GroupChatScreen({ route, navigation }) {
             <Text style={styles.chatTitle}>{group.name}</Text>
             <Text style={styles.chatSubtitle}>{group.participants_count || group.participants || 1} participantes</Text>
           </View>
-          <TouchableOpacity 
-            style={styles.headerIcon} 
-            onPress={() => navigation.navigate('GroupSettingsScreen', { groupId: group.id })}
-          >
+          <TouchableOpacity style={styles.headerIcon}>
             <Ionicons name="information-circle-outline" size={24} color={Colors.text} />
           </TouchableOpacity>
         </View>
@@ -96,11 +126,10 @@ export default function GroupChatScreen({ route, navigation }) {
           <FlatList
             ref={flatListRef}
             data={messages}
+            inverted={true} // Isso faz as mensagens aparecerem de baixo para cima como no WhatsApp
             keyExtractor={(item, index) => item.id ? String(item.id) : String(index)}
             contentContainerStyle={styles.chatList}
-            onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
             renderItem={({ item }) => {
-              // Verifica se a mensagem é do usuário atual (backend precisa retornar is_me = true ou comparar IDs)
               const isMe = item.is_me === true || item.sender === 'me';
               return (
                 <View style={[styles.messageWrapper, isMe ? styles.messageWrapperRight : styles.messageWrapperLeft]}>
@@ -109,9 +138,20 @@ export default function GroupChatScreen({ route, navigation }) {
                     <Text style={[styles.messageText, isMe ? styles.messageTextMe : styles.messageTextOther]}>
                       {item.text}
                     </Text>
-                    <Text style={[styles.messageTime, isMe ? styles.messageTimeMe : styles.messageTimeOther]}>
-                      {formatTime(item.created_at || item.time)}
-                    </Text>
+                    <View style={styles.timeAndStatusRow}>
+                      <Text style={[styles.messageTime, isMe ? styles.messageTimeMe : styles.messageTimeOther]}>
+                        {formatTime(item.created_at || item.time)}
+                      </Text>
+                      {/* Ticks do WhatsApp (1 azul = enviado, 2 azuis = lido, etc) */}
+                      {isMe && (
+                        <Ionicons 
+                          name={item.read ? "checkmark-done" : "checkmark"} 
+                          size={14} 
+                          color={item.read ? "#34B7F1" : "rgba(255,255,255,0.8)"} 
+                          style={{ marginLeft: 4, marginTop: 4 }}
+                        />
+                      )}
+                    </View>
                   </View>
                 </View>
               );
@@ -165,8 +205,9 @@ const styles = StyleSheet.create({
   messageAuthor: { fontSize: 11, fontWeight: '600', color: Colors.primary, marginBottom: 4 },
   messageTextMe: { color: Colors.white, fontSize: 14, lineHeight: 20 },
   messageTextOther: { color: '#1F2937', fontSize: 14, lineHeight: 20 },
-  messageTimeMe: { color: 'rgba(255,255,255,0.7)', fontSize: 10, alignSelf: 'flex-end', marginTop: 4 },
-  messageTimeOther: { color: '#9CA3AF', fontSize: 10, alignSelf: 'flex-end', marginTop: 4 },
+  timeAndStatusRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end' },
+  messageTimeMe: { color: 'rgba(255,255,255,0.7)', fontSize: 10, marginTop: 4 },
+  messageTimeOther: { color: '#9CA3AF', fontSize: 10, marginTop: 4 },
   inputArea: { flexDirection: 'row', alignItems: 'flex-end', padding: 12, backgroundColor: Colors.white, borderTopWidth: 1, borderTopColor: '#F3F4F6', gap: 8 },
   chatInput: { flex: 1, backgroundColor: '#F5F3FF', borderRadius: 20, minHeight: 40, maxHeight: 100, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, color: '#1F2937' },
   sendButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 2 },

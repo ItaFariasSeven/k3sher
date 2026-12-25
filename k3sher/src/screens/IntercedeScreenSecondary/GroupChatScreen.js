@@ -2,11 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, FlatList, KeyboardAvoidingView, Platform, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import io from 'socket.io-client';
 import { Colors } from '../../constants/colors';
 import { getGroupMessages, sendGroupMessage } from '../../services/groups';
-
-const BACKEND_URL = 'https://k3sher.onrender.com'; 
 
 export default function GroupChatScreen({ route, navigation }) {
   const { group } = route.params || { group: { id: null, name: 'Grupo', participants: 0 } };
@@ -19,25 +16,15 @@ export default function GroupChatScreen({ route, navigation }) {
 
   useEffect(() => {
     if (group?.id) {
-      loadMessages();
+      loadMessages(); // Carrega com loading na primeira vez
       
-      // Conexão Socket.IO específica para a sala do Chat
-      const socket = io(BACKEND_URL, { transports: ['websocket'] });
-      
-      // Entra na "sala" do grupo para não receber mensagens de outros grupos
-      socket.emit('join_group', { group_id: group.id });
-      
-      // Escuta mensagens novas em tempo real
-      socket.on('nova_mensagem_grupo', (novaMensagem) => {
-        // Só adiciona se a mensagem for de outra pessoa (as suas já entram na hora do envio)
-        if (!novaMensagem.is_me) {
-          setMessages((prev) => [novaMensagem, ...prev]);
-        }
-      });
+      // Short Polling: Puxa mensagens silenciosamente a cada 3 segundos
+      const intervalId = setInterval(() => {
+        loadMessagesSilently();
+      }, 3000);
 
       return () => {
-        socket.emit('leave_group', { group_id: group.id });
-        socket.disconnect();
+        clearInterval(intervalId); // Limpa o timer ao sair da tela
       };
     }
   }, [group?.id]);
@@ -46,15 +33,21 @@ export default function GroupChatScreen({ route, navigation }) {
     try {
       const data = await getGroupMessages(group.id);
       let list = data.results || data;
-      
-      // Estilo WhatsApp: Com inverted={true}, a mensagem mais nova precisa ficar no topo do array (index 0).
-      // Se a sua API retorna em ordem decrescente (-created_at), não precisa fazer nada.
-      // Se retorna crescente, use: list = list.reverse();
       setMessages(list);
     } catch (error) {
       console.log('Erro ao carregar mensagens:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadMessagesSilently = async () => {
+    try {
+      const data = await getGroupMessages(group.id);
+      let list = data.results || data;
+      setMessages(list);
+    } catch (error) {
+      console.log('Erro ao atualizar mensagens silenciosamente:', error);
     }
   };
 

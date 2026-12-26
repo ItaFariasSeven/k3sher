@@ -37,6 +37,7 @@
     "plugins": [
       "./plugins/withOptionalPortraitFeature",
       "@react-native-google-signin/google-signin",
+      "@notifee/react-native",
       [
         "expo-notifications",
         {

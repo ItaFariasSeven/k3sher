@@ -6,7 +6,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import io from 'socket.io-client';
+import * as ExpoInAppUpdates from 'expo-in-app-updates';
+
 import LoginScreen from './src/screens/Login/LoginScreen';
 import RegisterStartScreen from './src/screens/Login/RegisterStartScreen';
 import EmailVerificationScreen from './src/screens/Login/EmailVerificationScreen';
@@ -25,14 +26,8 @@ import JoinGroupScreen from './src/screens/IntercedeScreenSecondary/JoinGroupScr
 import UserScreen from './src/screens/SecondaryScreen/UserScreen';
 import MessagesScreen from './src/screens/SecondaryScreen/MessagesScreen';
 import GroupSettingsScreen from './src/screens/IntercedeScreenSecondary/GroupSettingScreen';
-import * as ExpoInAppUpdates from 'expo-in-app-updates';
 
 import SupportButton from './src/components/SupportButton';
-
-const BACKEND_URL = 'https://k3sher.onrender.com'; 
-const socket = io(BACKEND_URL, {
-  transports: ['websocket']
-});
 
 const Stack = createStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -120,28 +115,7 @@ export default function App() {
     verificarAtualizacao();
   }, []);
 
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-
-    socket.on('nova_notificacao', async (dadosServidor) => {
-      console.log('Sinal recebido do backend:', dadosServidor);
-      
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: dadosServidor.titulo,
-          body: dadosServidor.corpo,
-          data: dadosServidor.dados, // Se o backend enviar alarmId aqui, a tela de alarme vai abrir ao clicar!
-        },
-        trigger: null, // Dispara na hora
-      });
-    });
-
-    return () => {
-      socket.off('nova_notificacao'); // Limpa o listener ao desmontar
-    };
-  }, []);
-
-  // SEU USEEFFECT ORIGINAL: Lida com o clique na notificação
+  // Lida com o clique na notificação
   useEffect(() => {
     if (Platform.OS === 'web') {
       return;
@@ -224,7 +198,7 @@ export default function App() {
       {/* Botão flutuante renderizado por cima do NavigationContainer */}
       <SupportButton visible={showSupportButton} />
       
-    </SafeAreaProvider>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

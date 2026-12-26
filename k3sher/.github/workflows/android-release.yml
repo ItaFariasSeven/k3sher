@@ -56,6 +56,53 @@ jobs:
       - name: Gerar projeto Android
         run: npx expo prebuild --platform android --no-install --clean
 
+      
+      - name: Corrigir regras R8 do Room e WorkManager
+        shell: bash
+        run: |
+          PROGUARD_FILE="android/app/proguard-rules.pro"
+
+          mkdir -p android/app
+          touch "$PROGUARD_FILE"
+
+          cat >> "$PROGUARD_FILE" <<'EOF'
+
+          # Preservar construtores usados por Room e WorkManager
+          -keep class * extends androidx.room.RoomDatabase { <init>(); }
+          -keep class * extends androidx.work.InputMerger { <init>(); }
+          EOF
+
+          echo "Regras R8 adicionadas:"
+          tail -n 5 "$PROGUARD_FILE"
+
+      - name: Confirmar regras R8 na configuração Release
+        shell: bash
+        run: |
+          set -e
+
+          PROGUARD_FILE="android/app/proguard-rules.pro"
+          GRADLE_FILE="android/app/build.gradle"
+
+          if ! grep -q "proguard-rules.pro" "$GRADLE_FILE"; then
+            echo "::error::O Gradle não está utilizando proguard-rules.pro."
+            exit 1
+          fi
+
+          if ! grep -Fq -- '-keep class * extends androidx.room.RoomDatabase { <init>(); }' "$PROGUARD_FILE"; then
+            echo "::error::Regra Room não encontrada."
+            exit 1
+          fi
+
+          if ! grep -Fq -- '-keep class * extends androidx.work.InputMerger { <init>(); }' "$PROGUARD_FILE"; then
+            echo "::error::Regra WorkManager não encontrada."
+            exit 1
+          fi
+
+          echo "SUCESSO: arquivo ProGuard e regras R8 confirmados."
+          grep -n -C 2 "proguard-rules.pro" "$GRADLE_FILE"
+          cat "$PROGUARD_FILE"
+
+
       - name: Preservar namespace, pacotes Kotlin e assinatura
         run: |
           node <<'NODE'
@@ -196,8 +243,14 @@ jobs:
           MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          mkdir -p "$HOME/.gradle"
+
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' > "$HOME/.gradle/gradle.properties"
+
           chmod +x gradlew
+
           ./gradlew bundleRelease --no-daemon --max-workers=2
+
       - name: Disponibilizar AAB
         uses: actions/upload-artifact@v4
         with:

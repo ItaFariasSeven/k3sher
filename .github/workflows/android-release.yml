@@ -90,6 +90,33 @@ jobs:
       - name: Gerar projeto Android
         run: npx expo prebuild --platform android --no-install --clean
 
+       - name: Corrigir regras R8 do Room e WorkManager
+        shell: bash
+        run: |
+          PROGUARD_FILE="android/app/proguard-rules.pro"
+          touch "$PROGUARD_FILE"
+
+          cat >> "$PROGUARD_FILE" <<'EOF'
+
+          # Corrigir inicializacao do Room e WorkManager no R8
+          -keep class * extends androidx.room.RoomDatabase { <init>(); }
+          -keep class * extends androidx.work.InputMerger { <init>(); }
+          EOF
+
+          echo "Regras R8 aplicadas:"
+          cat "$PROGUARD_FILE"
+
+      - name: Validar configuracao R8
+        shell: bash
+        run: |
+          set -e
+
+          grep -Fq 'proguard-rules.pro' android/app/build.gradle
+          grep -Fq 'androidx.room.RoomDatabase' android/app/proguard-rules.pro
+          grep -Fq 'androidx.work.InputMerger' android/app/proguard-rules.pro
+
+          echo "SUCESSO: regras R8 presentes e arquivo referenciado."
+
       - name: Verificar recurso retrato opcional
         run: |
           node <<'NODE'

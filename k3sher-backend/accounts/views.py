@@ -245,7 +245,7 @@ class SendVerificationCodeView(APIView):
 class VerifyCodeView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
-    
+
     def post(self, request):
         serializer = VerifyCodeSerializer(data=request.data)
         if not serializer.is_valid():
@@ -406,11 +406,50 @@ class FirebaseSessionView(APIView):
 
         email = email.strip().lower()
 
-        display_name = (decoded.get('name') or '').strip()
+        # Recupera o nome público diretamente do Firebase.
+        try:
+            firebase_user = firebase_auth.get_user(
+                uid,
+                app=firebase_app
+            )
+
+            display_name = (
+                firebase_user.display_name
+                or decoded.get('name')
+                or ''
+            ).strip()
+
+        except Exception:
+            logger.exception(
+                'Não foi possível recuperar o nome público do Firebase.'
+            )
+            display_name = (decoded.get('name') or '').strip()
+
         name_parts = display_name.split(maxsplit=1)
 
-        first_name = name_parts[0][:50] if name_parts else email.split('@')[0][:50]
-        last_name = name_parts[1][:50] if len(name_parts) > 1 else ''
+        firebase_first_name = (
+            name_parts[0][:50] if name_parts else ''
+        )
+
+        firebase_last_name = (
+            name_parts[1][:50] if len(name_parts) > 1 else ''
+        )
+
+
+        def fill_missing_name_fields(user):
+            changed_fields = []
+
+            # Não sobrescreve nomes que já foram preenchidos
+            # ou editados pelo usuário no perfil do K3SHER.
+            if not (user.first_name or '').strip() and firebase_first_name:
+                user.first_name = firebase_first_name
+                changed_fields.append('first_name')
+
+            if not (user.last_name or '').strip() and firebase_last_name:
+                user.last_name = firebase_last_name
+                changed_fields.append('last_name')
+
+            return changed_fields
 
         with transaction.atomic():
 
@@ -420,6 +459,8 @@ class FirebaseSessionView(APIView):
             ).first()
 
             if user:
+
+                update_fields = fill_missing_name_fields(user)
 
                 # Atualiza o e-mail caso tenha sido alterado no Firebase.
                 if user.email.lower() != email:
@@ -435,8 +476,10 @@ class FirebaseSessionView(APIView):
                         )
 
                     user.email = email
+                    update_fields.append('email')
 
-                    user.save(update_fields=['email'])
+                if update_fields:
+                    user.save(update_fields=update_fields)
 
             else:
 
@@ -463,22 +506,26 @@ class FirebaseSessionView(APIView):
                     # Vincula a conta antiga à identidade Firebase.
                     user.firebase_uid = uid
 
-                    # Contas pendentes, sem senha Django, podem ser ativadas
-                    # após a confirmação efetiva do e-mail no Firebase.
+                    update_fields = ['firebase_uid']
+
+                    # Preenche somente os nomes que ainda estão vazios.
+                    update_fields.extend(fill_missing_name_fields(user))
+
+                    # Preserva a regra de ativação das contas pendentes.
                     if not user.is_active:
                         user.is_active = True
 
-                    user.save(
-                        update_fields=['firebase_uid', 'is_active']
-                    )
+                    update_fields.append('is_active')
+
+                    user.save(update_fields=update_fields)
 
                 else:
 
                     # Cria um novo usuário no PostgreSQL.
                     user = User.objects.create_user(
                         email=email,
-                        first_name=first_name,
-                        last_name=last_name,
+                        first_name=firebase_first_name,
+                        last_name=firebase_last_name,
                         password=None,
                         firebase_uid=uid,
                         is_active=True

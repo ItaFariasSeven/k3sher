@@ -40,7 +40,6 @@ def send_group_message_push(group, message):
 
         author_name = (
             (message.author.full_name or '').strip()
-            or message.author.email
             or 'Participante'
         )
 

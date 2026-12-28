@@ -215,7 +215,6 @@ class PrayerIntercessionListView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        # Somente intercessões ainda não concluídas.
         return (
             PrayerIntercession.objects
             .filter(
@@ -265,12 +264,12 @@ class PrayerIntercessionHistoryView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        # Histórico individual das orações concluídas.
         return (
             PrayerIntercession.objects
             .filter(
                 user=self.request.user,
-                completed_at__isnull=False
+                completed_at__isnull=False,
+                prayer_request__is_answered=False,
             )
             .select_related(
                 'prayer_request',
@@ -283,11 +282,11 @@ class PrayerIntercessionHistoryView(generics.ListAPIView):
 # AGRADECIMENTOS DOS PEDIDOS ORIGINAIS
 # ============================================================
 
+
 class PrayerRequestAnswerView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
-
         with transaction.atomic():
 
             prayer = get_object_or_404(
@@ -302,16 +301,52 @@ class PrayerRequestAnswerView(APIView):
                     status=status.HTTP_409_CONFLICT
                 )
 
-            prayer.mark_as_answered()
-
-            thank = Thankfulness.objects.create(
-                user=request.user,
-                prayer_request=prayer,
-                title=prayer.title,
-                description=prayer.description,
+            # Identifica todos que adotaram este pedido,
+            # independentemente de já terem concluído sua intercessão.
+            recipient_user_ids = set(
+                PrayerIntercession.objects.filter(
+                    prayer_request=prayer
+                ).values_list('user_id', flat=True)
             )
 
-        serializer = ThankfulnessSerializer(thank)
+            # O proprietário também recebe seu agradecimento.
+            recipient_user_ids.add(prayer.user_id)
+
+            # Encerra o pedido original e retira sua publicação.
+            prayer.is_answered = True
+            prayer.is_public = False
+            prayer.is_anonymous = False
+            prayer.answered_at = timezone.now()
+
+            prayer.save(
+                update_fields=[
+                    'is_answered',
+                    'is_public',
+                    'is_anonymous',
+                    'answered_at',
+                    'updated_at',
+                ]
+            )
+
+            # Cria um agradecimento individual para cada participante.
+            # get_or_create evita duplicações para o mesmo usuário e pedido.
+            for user_id in recipient_user_ids:
+                Thankfulness.objects.get_or_create(
+                    user_id=user_id,
+                    prayer_request=prayer,
+                    defaults={
+                        'title': prayer.title,
+                        'description': prayer.description,
+                    }
+                )
+
+            # A resposta da API continua sendo o agradecimento do proprietário.
+            owner_thankfulness = Thankfulness.objects.get(
+                user=request.user,
+                prayer_request=prayer
+            )
+
+        serializer = ThankfulnessSerializer(owner_thankfulness)
 
         return Response(
             serializer.data,

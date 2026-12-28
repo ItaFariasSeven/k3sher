@@ -9,7 +9,7 @@ class UserParticipantSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'full_name']
+        fields = ['id', 'full_name']
 
     def get_full_name(self, obj):
         # Tenta pegar a property full_name. Se não houver, tenta juntar o nome. 
@@ -18,7 +18,7 @@ class UserParticipantSerializer(serializers.ModelSerializer):
             return obj.full_name
         elif getattr(obj, 'first_name', ''):
             return f"{obj.first_name} {getattr(obj, 'last_name', '')}".strip()
-        return obj.email.split('@')[0]
+        return 'Participante'
 
 
 class GroupSerializer(serializers.ModelSerializer):
@@ -46,7 +46,7 @@ class GroupSerializer(serializers.ModelSerializer):
             return obj.owner.full_name
         elif getattr(obj.owner, 'first_name', ''):
             return f"{obj.owner.first_name} {getattr(obj.owner, 'last_name', '')}".strip()
-        return obj.owner.email.split('@')[0]
+        return 'Participante'
 
 
 class MessageSerializer(serializers.ModelSerializer):
@@ -62,7 +62,7 @@ class MessageSerializer(serializers.ModelSerializer):
             return obj.author.full_name
         elif getattr(obj.author, 'first_name', ''):
             return f"{obj.author.first_name} {getattr(obj.author, 'last_name', '')}".strip()
-        return obj.author.email.split('@')[0]
+        return 'Participante'
 
     def get_is_me(self, obj):
         request = self.context.get('request')

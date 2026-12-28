@@ -74,7 +74,7 @@ class PublicPrayerRequestSerializer(serializers.ModelSerializer):
 
         full_name = (obj.user.full_name or '').strip()
 
-        return full_name or obj.user.email or 'Participante'
+        return full_name or 'Participante'
 
 
 class PrayerIntercessionSerializer(serializers.ModelSerializer):
@@ -138,7 +138,7 @@ class PrayerIntercessionSerializer(serializers.ModelSerializer):
         owner = obj.prayer_request.user
         full_name = (owner.full_name or '').strip()
 
-        return full_name or owner.email or 'Participante'
+        return full_name or 'Participante'
 
     def get_is_intercession(self, obj):
         return True

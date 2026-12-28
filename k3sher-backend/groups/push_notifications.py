@@ -39,8 +39,8 @@ def send_group_message_push(group, message):
             return
 
         author_name = (
-            message.author.get_full_name().strip()
-            or message.author.get_username()
+            (message.author.full_name or '').strip()
+            or message.author.email
             or 'Participante'
         )
 

@@ -72,9 +72,9 @@ class PublicPrayerRequestSerializer(serializers.ModelSerializer):
         if obj.is_anonymous:
             return 'Anônimo'
 
-        full_name = obj.user.get_full_name()
+        full_name = (obj.user.full_name or '').strip()
 
-        return full_name or str(obj.user)
+        return full_name or obj.user.email or 'Participante'
 
 
 class PrayerIntercessionSerializer(serializers.ModelSerializer):
@@ -136,7 +136,9 @@ class PrayerIntercessionSerializer(serializers.ModelSerializer):
             return 'Anônimo'
 
         owner = obj.prayer_request.user
-        return owner.get_full_name() or str(owner)
+        full_name = (owner.full_name or '').strip()
+
+        return full_name or owner.email or 'Participante'
 
     def get_is_intercession(self, obj):
         return True

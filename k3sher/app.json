@@ -2,7 +2,7 @@
   "expo": {
     "name": "k3sher",
     "slug": "k3sher",
-    "version": "2.0.8",
+    "version": "2.0.9",
     "orientation": "portrait",
     "icon": "./src/assets/logo/icon.png",
     "userInterfaceStyle": "light",
@@ -20,7 +20,7 @@
       },
       "package": "br.com.k3sher.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 21,
+      "versionCode": 22,
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
         "VIBRATE",

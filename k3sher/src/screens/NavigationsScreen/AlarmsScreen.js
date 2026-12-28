@@ -4,8 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
-import { getAlarms, toggleAlarm, deleteAlarm } from '../../services/alarmService';
-
+import {
+  getAlarms,
+  toggleAlarm,
+  deleteAlarm,
+  migrateAlarmNotifications,
+} from '../../services/alarmService';
 const WEEK_DAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
 function formatTime(alarm) {
@@ -94,7 +98,30 @@ export default function AlarmsScreen({ navigation }) {
   const loadAlarms = useCallback(async () => {
     try {
       const data = await getAlarms();
+
       setAlarms(data);
+          
+      // Migra os alarmes antigos para o Expo Notifications.
+      try {
+        const migration = await migrateAlarmNotifications(data);
+      
+        if (migration.migrated) {
+          console.log(
+            `[AlarmsScreen] Migração concluída: ${migration.scheduled} alarme(s).`
+          );
+        }
+      } catch (migrationError) {
+        console.warn(
+          '[AlarmsScreen] Falha na migração dos alarmes:',
+          migrationError
+        );
+      
+        Alert.alert(
+          'Não foi possível ativar os alarmes',
+          migrationError.message ||
+            'Verifique as permissões de notificações e alarmes exatos do aparelho.'
+        );
+      }
     } catch (error) {
       console.error('[AlarmsScreen] Erro ao carregar alarmes:', error);
       Alert.alert('Não foi possível carregar', 'Tente atualizar a lista novamente.');

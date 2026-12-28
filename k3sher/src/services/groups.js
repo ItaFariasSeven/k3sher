@@ -18,9 +18,15 @@ export const joinGroup = async (code) => {
   return response.data;
 };
 
-// Busca as mensagens de um grupo específico
-export const getGroupMessages = async (groupId) => {
-  const response = await api.get(`/groups/${groupId}/messages/`);
+// Busca mensagens de um grupo, com paginação.
+export const getGroupMessages = async (groupId, page = 1) => {
+  const response = await api.get(
+    `/groups/${groupId}/messages/`,
+    {
+      params: { page },
+    }
+  );
+
   return response.data;
 };
 

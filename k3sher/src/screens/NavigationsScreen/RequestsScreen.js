@@ -1,286 +1,504 @@
 
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useCallback, useState, useRef } from 'react';
 import {
   View,
   Text,
-  TextInput,
+  StyleSheet,
   ScrollView,
   TouchableOpacity,
-  StyleSheet,
   RefreshControl,
   ActivityIndicator,
   Alert,
   Modal,
+  Switch,
+  Animated,
+  PanResponder,
+  Platform
 } from 'react-native';
-
-import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { Swipeable } from 'react-native-gesture-handler';
-
+import { Ionicons } from '@expo/vector-icons';
+import * as Notifications from 'expo-notifications';
 import PrayerAnsweredModal from '../../components/Modal/PrayerAnsweredModal';
+// import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Colors } from '../../constants/colors';
 
 import {
   getPrayerRequests,
   getPrayerIntercessions,
-  thankPrayerRequest,
   sharePrayerRequest,
   unsharePrayerRequest,
+  thankPrayerRequest,
   completePrayerIntercession,
 } from '../../services/prayers';
 
+// --------------------------------------------------
+// FUNÇÕES AUXILIARES
+// --------------------------------------------------
 
-function extractList(data) {
+function normalizeList(data) {
   if (Array.isArray(data)) return data;
-  return data?.results || [];
+  if (Array.isArray(data?.results)) return data.results;
+  return [];
 }
 
+function getErrorMessage(error) {
+  const data = error?.response?.data;
 
-function formatTime(timeString) {
-  if (!timeString) return '';
+  if (typeof data?.detail === 'string') {
+    return data.detail;
+  }
 
-  const [hours, minutes] = timeString.split(':');
-  const h = parseInt(hours, 10);
+  if (typeof data?.message === 'string') {
+    return data.message;
+  }
 
-  if (Number.isNaN(h)) return '';
+  if (typeof data === 'string') {
+    return data;
+  }
 
-  const ampm = h >= 12 ? 'pm' : 'am';
-  const displayH = h % 12 || 12;
-
-  return `${displayH}:${minutes || '00'} ${ampm}`;
+  return error?.message || 'Não foi possível concluir a operação.';
 }
 
+function formatDate(value) {
+  if (!value) return '';
 
-// ======================================================
-// CARD DE PEDIDO
-// ======================================================
+  const date = new Date(value);
 
-function PedidoItem({
+  if (Number.isNaN(date.getTime())) return '';
+
+  return date.toLocaleDateString('pt-BR');
+}
+
+function formatTime(value) {
+  if (!value) return null;
+
+  return String(value).slice(0, 5);
+}
+
+function getCategoryName(category) {
+  const categories = {
+    health: 'Saúde',
+    family: 'Família',
+    work: 'Trabalho',
+    finance: 'Finanças',
+    relationship: 'Relacionamento',
+    other: 'Outros',
+  };
+
+  return categories[category] || 'Outros';
+}
+
+// --------------------------------------------------
+// CANCELAMENTO DAS NOTIFICAÇÕES DOS PEDIDOS
+// --------------------------------------------------
+
+async function cancelPrayerNotification(prayerId) {
+  if (Platform.OS === 'web') return;
+
+  const scheduled =
+    await Notifications.getAllScheduledNotificationsAsync();
+
+  const notificationsToCancel = scheduled.filter(notification => {
+    const scheduledPrayerId = notification.content?.data?.prayerId;
+
+    return (
+      scheduledPrayerId !== undefined &&
+      scheduledPrayerId !== null &&
+      String(scheduledPrayerId) === String(prayerId)
+    );
+  });
+
+  await Promise.all(
+    notificationsToCancel.map(notification =>
+      Notifications.cancelScheduledNotificationAsync(
+        notification.identifier
+      )
+    )
+  );
+}
+
+// --------------------------------------------------
+// SINCRONIZAÇÃO DAS NOTIFICAÇÕES COM OS PEDIDOS
+// --------------------------------------------------
+
+async function reconcilePrayerNotifications(requests) {
+  if (Platform.OS === 'web') return;
+
+  try {
+    // Identifica todos os pedidos conhecidos pelo aplicativo.
+    const requestsById = new Map(
+      requests.map(item => [String(item.id), item])
+    );
+
+    const scheduled =
+      await Notifications.getAllScheduledNotificationsAsync();
+
+    const obsoleteNotifications = scheduled.filter(notification => {
+      const prayerId = notification.content?.data?.prayerId;
+
+      if (prayerId === undefined || prayerId === null) {
+        return false;
+      }
+
+      const prayer = requestsById.get(String(prayerId));
+
+      // Não cancela notificações que não conseguimos identificar.
+      if (!prayer) return false;
+
+      // Cancela somente pedidos atendidos ou com notificação desativada.
+      return prayer.is_answered || !prayer.enable_notification;
+    });
+
+    await Promise.all(
+      obsoleteNotifications.map(notification =>
+        Notifications.cancelScheduledNotificationAsync(
+          notification.identifier
+        )
+      )
+    );
+  } catch (error) {
+    console.warn(
+      'Não foi possível sincronizar as notificações:',
+      error
+    );
+  }
+}
+
+// --------------------------------------------------
+// COMPONENTE DE CARTÃO
+// --------------------------------------------------
+
+
+function PrayerCard({
   item,
+  type,
+  onPress,
+  onSwipeAction,
   onAnswer,
-  onEdit,
-  onShare,
-  onCompleteIntercession,
 }) {
-  const swipeRef = useRef(null);
+  const isIntercession = type === 'intercession';
+  const ACTION_WIDTH = 105;
 
-  const isIntercession = item.is_intercession === true;
+  const actionLabel = isIntercession
+    ? 'Já orei'
+    : item.is_public
+      ? 'Retirar'
+      : 'Compartilhar';
 
-  const handleSwipeOpen = () => {
-    swipeRef.current?.close();
+  const actionIcon = isIntercession
+    ? 'checkmark-circle-outline'
+    : item.is_public
+      ? 'eye-off-outline'
+      : 'share-social-outline';
 
-    if (item.is_private) {
-      Alert.alert(
-        'Pedido privado',
-        'Este pedido está marcado como privado e não pode ser compartilhado.'
-      );
-      return;
-    }
+  const actionColor = isIntercession
+    ? '#16A34A'
+    : item.is_public
+      ? '#DC2626'
+      : Colors.primary;
 
-    onShare(item);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const swipeOpened = useRef(false);
+
+  const animateCard = (value, callback) => {
+    Animated.spring(translateX, {
+      toValue: value,
+      useNativeDriver: false,
+      friction: 8,
+      tension: 80,
+    }).start(callback);
   };
 
-  const renderRightActions = () => (
-    <View
-      style={[
-        styles.swipeAction,
-        item.is_public && styles.swipeActionRemove,
-      ]}
-    >
-      <Ionicons
-        name={item.is_public ? 'eye-off-outline' : 'share-social'}
-        size={24}
-        color="#FFF"
-      />
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) => (
+        Math.abs(gesture.dx) > 10 &&
+        Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2
+      ),
 
-      <Text style={styles.swipeText}>
-        {item.is_public ? 'Retirar do público' : 'Compartilhar'}
-      </Text>
-    </View>
-  );
+      onPanResponderMove: (_, gesture) => {
+        const startPosition = swipeOpened.current
+          ? -ACTION_WIDTH
+          : 0;
 
-  const handleCheck = (event) => {
-    event?.stopPropagation?.();
+        const nextPosition = Math.max(
+          -ACTION_WIDTH,
+          Math.min(0, startPosition + gesture.dx)
+        );
 
-    if (isIntercession) {
-      onCompleteIntercession(item);
-    } else {
-      onAnswer(item);
-    }
-  };
+        translateX.setValue(nextPosition);
+      },
 
-  const card = (
-    <TouchableOpacity
-      style={styles.item}
-      activeOpacity={isIntercession ? 1 : 0.7}
-      disabled={isIntercession}
-      onPress={() => onEdit(item)}
-    >
-      <View style={styles.avatar}>
-        <Ionicons name="person" size={18} color={Colors.white} />
-      </View>
+      onPanResponderRelease: (_, gesture) => {
+        const shouldOpen = swipeOpened.current
+          ? gesture.dx < 35
+          : gesture.dx < -45;
 
-      <View style={styles.content}>
-        <Text style={styles.name}>
-          {item.title}
-        </Text>
+        swipeOpened.current = shouldOpen;
 
-        <Text style={styles.description} numberOfLines={2}>
-          {item.description}
-        </Text>
+        animateCard(shouldOpen ? -ACTION_WIDTH : 0);
+      },
 
-        {isIntercession && (
-          <Text style={styles.intercessionAuthor}>
-            Pedido compartilhado por {item.author_display || 'Anônimo'}
-          </Text>
-        )}
+      onPanResponderTerminate: () => {
+        swipeOpened.current = false;
+        animateCard(0);
+      },
 
-        {!isIntercession && item.is_public && (
-          <Text style={styles.publicLabel}>
-            <Ionicons name="globe-outline" size={11} color="#2563EB" />
-            {' '}Compartilhado publicamente
-          </Text>
-        )}
-      </View>
+      onPanResponderTerminationRequest: () => false,
+    })
+  ).current;
 
-      <View style={styles.meta}>
-        <Text style={styles.time}>
-          {formatTime(item.prayer_time)}
-        </Text>
-
-        <TouchableOpacity
-          activeOpacity={0.7}
-          onPress={handleCheck}
-          style={[
-            styles.checkbox,
-            isIntercession && styles.intercessionCheckbox,
-          ]}
-        >
-          <Ionicons
-            name={
-              isIntercession
-                ? 'hand-left-outline'
-                : 'checkmark'
-            }
-            size={isIntercession ? 15 : 18}
-            color={
-              isIntercession
-                ? Colors.primary
-                : Colors.white
-            }
-          />
-        </TouchableOpacity>
-      </View>
-    </TouchableOpacity>
-  );
-
-  // Pedidos adotados não podem ser editados nem compartilhados novamente.
-  if (isIntercession || item.is_private) {
-    return card;
+  function executeAction() {
+    animateCard(0, () => {
+      swipeOpened.current = false;
+      onSwipeAction(item);
+    });
   }
 
   return (
-    <Swipeable
-      ref={swipeRef}
-      renderRightActions={renderRightActions}
-      onSwipeableOpen={handleSwipeOpen}
-      friction={2}
-      rightThreshold={40}
-      overshootRight={false}
-    >
-      {card}
-    </Swipeable>
+    <View style={styles.swipeContainer}>
+      <TouchableOpacity
+        style={[
+          styles.swipeAction,
+          { backgroundColor: actionColor },
+        ]}
+        onPress={executeAction}
+        activeOpacity={0.85}
+      >
+        <Ionicons
+          name={actionIcon}
+          size={25}
+          color={Colors.white}
+        />
+
+        <Text style={styles.swipeActionText}>
+          {actionLabel}
+        </Text>
+      </TouchableOpacity>
+
+      <Animated.View
+        style={[
+          styles.swipeableCard,
+          {
+            transform: [{ translateX }],
+          },
+        ]}
+        {...panResponder.panHandlers}
+      >
+        <TouchableOpacity
+          style={styles.prayerCard}
+          activeOpacity={isIntercession ? 1 : 0.85}
+          onPress={isIntercession ? undefined : onPress}
+        >
+          <View style={styles.cardHeader}>
+            <View style={styles.cardTitleContainer}>
+              <Text style={styles.cardTitle}>
+                {item.title}
+              </Text>
+
+              <Text style={styles.categoryText}>
+                {getCategoryName(item.category)}
+              </Text>
+            </View>
+
+            {isIntercession ? (
+              <View style={styles.intercessionBadge}>
+                <Ionicons
+                  name="heart-outline"
+                  size={13}
+                  color="#15803D"
+                />
+                <Text style={styles.intercessionBadgeText}>
+                  Intercessão
+                </Text>
+              </View>
+            ) : item.is_public ? (
+              <View style={styles.publicBadge}>
+                <Ionicons
+                  name="globe-outline"
+                  size={13}
+                  color={Colors.primary}
+                />
+                <Text style={styles.publicBadgeText}>
+                  Compartilhado
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.privateBadge}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={13}
+                  color="#6B7280"
+                />
+                <Text style={styles.privateBadgeText}>
+                  Privado
+                </Text>
+              </View>
+            )}
+          </View>
+
+          <Text style={styles.cardDescription} numberOfLines={4}>
+            {item.description}
+          </Text>
+
+          <View style={styles.cardFooter}>
+            <View style={styles.cardFooterDetails}>
+              <View style={styles.cardInfo}>
+                <Ionicons
+                  name="calendar-outline"
+                  size={14}
+                  color={Colors.textMuted}
+                />
+                <Text style={styles.cardInfoText}>
+                  {formatDate(item.created_at)}
+                </Text>
+              </View>
+                    
+              {item.prayer_time && (
+                <View style={styles.cardInfo}>
+                  <Ionicons
+                    name="time-outline"
+                    size={14}
+                    color={Colors.textMuted}
+                  />
+                  <Text style={styles.cardInfoText}>
+                    {formatTime(item.prayer_time)}
+                  </Text>
+                </View>
+              )}
+            </View>
+            
+            {!isIntercession && (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={(event) => {
+                  event?.stopPropagation?.();
+                  onAnswer?.(item);
+                }}
+                style={[
+                  styles.answerCheckbox,
+                  item.is_answered && styles.answerCheckboxActive,
+                ]}
+                accessibilityRole="checkbox"
+                accessibilityLabel="Registrar pedido como atendido"
+              >
+                {item.is_answered && (
+                  <Ionicons
+                    name="checkmark"
+                    size={18}
+                    color={Colors.white}
+                  />
+                )}
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {isIntercession && item.author_display && (
+            <View style={styles.authorContainer}>
+              <Ionicons
+                name="person-outline"
+                size={14}
+                color={Colors.textSecondary}
+              />
+              <Text style={styles.authorText}>
+                Pedido de: {item.author_display}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.cardHint}>
+            <Ionicons
+              name="chevron-back"
+              size={15}
+              color={Colors.textMuted}
+            />
+            <Text style={styles.cardHintText}>
+              Deslize para a esquerda para ver ações
+            </Text>
+          </View>
+        </TouchableOpacity>
+      </Animated.View>
+    </View>
   );
 }
 
 
-// ======================================================
+// --------------------------------------------------
 // TELA PRINCIPAL
-// ======================================================
+// --------------------------------------------------
 
 export default function RequestsScreen({ navigation }) {
-  const [pedidos, setPedidos] = useState([]);
+  const [myRequests, setMyRequests] = useState([]);
+  const [intercessions, setIntercessions] = useState([]);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const [selected, setSelected] = useState(null);
-  const [modalVisible, setModalVisible] = useState(false);
+  const [requestError, setRequestError] = useState('');
+  const [intercessionError, setIntercessionError] = useState('');
 
-  // Modal de compartilhamento
   const [shareModalVisible, setShareModalVisible] = useState(false);
-  const [prayerToShare, setPrayerToShare] = useState(null);
   const [shareAnonymous, setShareAnonymous] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const [selectedPrayer, setSelectedPrayer] = useState(null);
 
-  // Modal de conclusão da intercessão
-  const [intercessionModalVisible, setIntercessionModalVisible] =
-    useState(false);
+  const [answerModalVisible, setAnswerModalVisible] = useState(false);
+  const [prayerToAnswer, setPrayerToAnswer] = useState(null);
 
-  const [intercessionToComplete, setIntercessionToComplete] =
-    useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
-  const [completingIntercession, setCompletingIntercession] =
-    useState(false);
+  const hasLoaded = useRef(false);
 
+  // ------------------------------------------------
+  // CARREGAMENTO INDEPENDENTE DAS DUAS LISTAS
+  // ------------------------------------------------
 
-  // ====================================================
-  // CARREGAMENTO DOS PEDIDOS
-  // ====================================================
-
-  const loadData = useCallback(async () => {
-    try {
-      const [personalData, intercessionData] = await Promise.all([
-        getPrayerRequests(),
-        getPrayerIntercessions(),
-      ]);
-
-      const personalRequests = extractList(personalData)
-        .filter(item => !item.is_answered)
-        .map(item => ({
-          ...item,
-          is_intercession: false,
-          item_key: `prayer-${item.id}`,
-        }));
-
-      const adoptedRequests = extractList(intercessionData)
-        .map(item => ({
-          ...item,
-
-          // O id é o identificador da intercessão.
-          // O pedido original possui outro identificador.
-          is_intercession: true,
-          intercession_id: item.id,
-          prayer_id: item.prayer_request_id,
-          item_key: `intercession-${item.id}`,
-        }));
-
-      const combined = [
-        ...personalRequests,
-        ...adoptedRequests,
-      ].sort((a, b) => {
-        return new Date(b.created_at || 0) -
-          new Date(a.created_at || 0);
-      });
-
-      setPedidos(combined);
-
-    } catch (error) {
-      console.error(
-        'Erro ao carregar pedidos e intercessões:',
-        error.response?.data || error.message
-      );
-
-      Alert.alert(
-        'Erro',
-        'Não foi possível carregar seus pedidos de oração.'
-      );
-
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+  const loadData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else if (!hasLoaded.current) {
+      setLoading(true);
     }
+
+    const results = await Promise.allSettled([
+      getPrayerRequests(),
+      getPrayerIntercessions(),
+    ]);
+
+    // Pedidos pessoais
+    if (results[0].status === 'fulfilled') {
+      const data = normalizeList(results[0].value);
+
+      const activeRequests = data.filter(
+        item => !item.is_answered
+      );
+    
+      setMyRequests(activeRequests);
+      setRequestError('');
+    
+      // Remove lembretes de pedidos atendidos ou desativados.
+      void reconcilePrayerNotifications(data);
+    } else {
+      setRequestError(
+        getErrorMessage(results[0].reason)
+      );
+    }
+
+    // Intercessões
+    if (results[1].status === 'fulfilled') {
+      const data = normalizeList(results[1].value);
+
+      setIntercessions(data);
+      setIntercessionError('');
+    } else {
+      setIntercessionError(
+        getErrorMessage(results[1].reason)
+      );
+    }
+
+    hasLoaded.current = true;
+    setLoading(false);
+    setRefreshing(false);
   }, []);
 
   useFocusEffect(
@@ -289,768 +507,1019 @@ export default function RequestsScreen({ navigation }) {
     }, [loadData])
   );
 
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadData();
-  }, [loadData]);
-
-
-  // ====================================================
-  // AGRADECIMENTO DO PEDIDO ORIGINAL
-  // ====================================================
-
-  function handleOpenAnswer(prayer) {
-    setSelected(prayer);
-    setModalVisible(true);
-  }
-
-  async function handleThank() {
-    if (!selected) return;
-
-    try {
-      await thankPrayerRequest(selected.id);
-
-      setPedidos(prev =>
-        prev.filter(item =>
-          !(
-            !item.is_intercession &&
-            item.id === selected.id
-          )
-        )
-      );
-
-      setModalVisible(false);
-      setSelected(null);
-
-      Alert.alert(
-        'Agradecimento registrado!',
-        'Que alegria saber que Deus respondeu sua oração.',
-        [
-          {
-            text: 'Ver agradecimentos',
-            onPress: () => navigation.navigate('Thanks'),
-          },
-          { text: 'OK' },
-        ]
-      );
-
-    } catch (error) {
-      console.error(
-        'Erro ao registrar agradecimento:',
-        error.response?.data || error.message
-      );
-
-      Alert.alert(
-        'Erro',
-        error.response?.data?.detail ||
-          'Não foi possível registrar o agradecimento.'
-      );
-    }
-  }
-
-
-  // ====================================================
-  // COMPARTILHAMENTO
-  // ====================================================
+  // ------------------------------------------------
+  // ABRIR COMPARTILHAMENTO
+  // ------------------------------------------------
 
   function handleOpenShare(prayer) {
     if (prayer.is_private) {
       Alert.alert(
         'Pedido privado',
-        'Altere a privacidade do pedido antes de compartilhá-lo.'
+        'Este pedido está marcado como privado e não pode ser compartilhado.'
       );
       return;
     }
 
-    setPrayerToShare(prayer);
-    setShareAnonymous(Boolean(prayer.is_anonymous));
+    setSelectedPrayer(prayer);
+    setShareAnonymous(false);
     setShareModalVisible(true);
   }
 
+  // ------------------------------------------------
+  // COMPARTILHAR PEDIDO
+  // ------------------------------------------------
+
   async function handleConfirmShare() {
-    if (!prayerToShare || sharing) return;
+    if (!selectedPrayer || actionLoading) return;
 
     try {
-      setSharing(true);
+      setActionLoading(true);
 
-      const isRemoving = prayerToShare.is_public;
-
-      if (isRemoving) {
-        await unsharePrayerRequest(prayerToShare.id);
-      } else {
-        await sharePrayerRequest(
-          prayerToShare.id,
-          shareAnonymous
-        );
-      }
-
-      setPedidos(prev =>
-        prev.map(item => {
-          if (
-            item.is_intercession ||
-            item.id !== prayerToShare.id
-          ) {
-            return item;
-          }
-
-          return {
-            ...item,
-            is_public: !isRemoving,
-            is_anonymous: isRemoving
-              ? false
-              : shareAnonymous,
-          };
-        })
+      await sharePrayerRequest(
+        selectedPrayer.id,
+        shareAnonymous
       );
 
-      setShareModalVisible(false);
-      setPrayerToShare(null);
-
-      Alert.alert(
-        'Sucesso!',
-        isRemoving
-          ? 'Seu pedido deixou de ser público.'
-          : 'Seu pedido agora está disponível na aba Compartilhar para que outras pessoas possam interceder por ele.'
-      );
-
-    } catch (error) {
-      console.error(
-        'Erro ao compartilhar pedido:',
-        error.response?.data || error.message
-      );
-
-      Alert.alert(
-        'Erro',
-        error.response?.data?.detail ||
-          'Não foi possível atualizar o compartilhamento do pedido.'
-      );
-
-    } finally {
-      setSharing(false);
-    }
-  }
-
-
-  // ====================================================
-  // CONCLUSÃO DA INTERCESSÃO
-  // ====================================================
-
-  function handleOpenIntercession(item) {
-    setIntercessionToComplete(item);
-    setIntercessionModalVisible(true);
-  }
-
-  async function handleCompleteIntercession() {
-    if (!intercessionToComplete || completingIntercession) return;
-
-    try {
-      setCompletingIntercession(true);
-
-      await completePrayerIntercession(
-        intercessionToComplete.intercession_id
-      );
-
-      setPedidos(prev =>
-        prev.filter(item =>
-          item.item_key !== intercessionToComplete.item_key
+      setMyRequests(previous =>
+        previous.map(item =>
+          item.id === selectedPrayer.id
+            ? {
+                ...item,
+                is_public: true,
+                is_anonymous: shareAnonymous,
+              }
+            : item
         )
       );
 
-      setIntercessionModalVisible(false);
-      setIntercessionToComplete(null);
+      setShareModalVisible(false);
+      setSelectedPrayer(null);
 
       Alert.alert(
-        'Intercessão registrada!',
-        'Sua oração foi registrada. Você pode consultar esse momento na aba Agradecimentos.',
-        [
-          {
-            text: 'Ver agradecimentos',
-            onPress: () => navigation.navigate('Thanks'),
-          },
-          { text: 'OK' },
-        ]
+        'Pedido compartilhado',
+        shareAnonymous
+          ? 'Seu pedido foi compartilhado anonimamente.'
+          : 'Seu pedido foi compartilhado com sua identificação.'
       );
-
     } catch (error) {
-      console.error(
-        'Erro ao concluir intercessão:',
-        error.response?.data || error.message
-      );
-
       Alert.alert(
-        'Erro',
-        error.response?.data?.detail ||
-          'Não foi possível registrar sua intercessão.'
+        'Não foi possível compartilhar',
+        getErrorMessage(error)
       );
-
     } finally {
-      setCompletingIntercession(false);
+      setActionLoading(false);
     }
   }
 
+  // ------------------------------------------------
+  // RETIRAR PEDIDO DO COMPARTILHAMENTO
+  // ------------------------------------------------
 
-  // ====================================================
-  // CARREGAMENTO
-  // ====================================================
+  function handleUnshare(prayer) {
+    Alert.alert(
+      'Retirar compartilhamento',
+      'Esse pedido deixará de aparecer na área de compartilhamento. Deseja continuar?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Retirar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setActionLoading(true);
 
-  if (loading) {
-    return (
-      <SafeAreaView style={[styles.safe, styles.center]}>
-        <ActivityIndicator
-          size="large"
-          color={Colors.primary}
-        />
-      </SafeAreaView>
+              await unsharePrayerRequest(prayer.id);
+
+              setMyRequests(previous =>
+                previous.map(item =>
+                  item.id === prayer.id
+                    ? {
+                        ...item,
+                        is_public: false,
+                        is_anonymous: false,
+                      }
+                    : item
+                )
+              );
+
+              Alert.alert(
+                'Compartilhamento retirado',
+                'Seu pedido voltou a ficar disponível apenas na sua lista pessoal.'
+              );
+            } catch (error) {
+              Alert.alert(
+                'Erro',
+                getErrorMessage(error)
+              );
+            } finally {
+              setActionLoading(false);
+            }
+          },
+        },
+      ]
     );
   }
 
+  // ------------------------------------------------
+  // AÇÕES DOS PEDIDOS PESSOAIS
+  // ------------------------------------------------
 
-  // ====================================================
-  // INTERFACE
-  // ====================================================
+  function handleMyRequestSwipe(prayer) {
+    if (prayer.is_public) {
+      handleUnshare(prayer);
+    } else {
+      handleOpenShare(prayer);
+    }
+  }
 
-  return (
-    <SafeAreaView style={styles.safe}>
+  function handleEditPrayer(prayer) {
+    navigation.navigate('AddPrayerRequest', {
+      prayer,
+    });
+  }
 
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>
-          Pedidos
-        </Text>
+  function handleAddPrayer() {
+    navigation.navigate('AddPrayerRequest');
+  }
 
-        <TouchableOpacity
-          style={styles.addButton}
-          onPress={() =>
-            navigation.navigate('AddPrayerRequest')
-          }
-        >
-          <Ionicons
-            name="add-circle"
-            size={28}
-            color={Colors.primary}
-          />
-        </TouchableOpacity>
-      </View>
+  // --------------------------------------------------
+// ABRIR MODAL DE AGRADECIMENTO
+// --------------------------------------------------
 
-      <View style={styles.searchWrapper}>
-        <Ionicons
-          name="search"
-          size={18}
-          color={Colors.textMuted}
-        />
+function handleAnswerPrayer(prayer) {
+  setPrayerToAnswer(prayer);
+  setAnswerModalVisible(true);
+}
 
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Buscar pedidos"
-          placeholderTextColor={Colors.textMuted}
-        />
-      </View>
+// --------------------------------------------------
+// CONFIRMAR PEDIDO ATENDIDO E CANCELAR NOTIFICAÇÃO
+// --------------------------------------------------
 
-      <ScrollView
-        style={styles.list}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-          />
-        }
-      >
-        {pedidos.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons
-              name="heart-outline"
-              size={42}
-              color={Colors.textMuted}
-            />
+async function handleThank() {
+  if (!prayerToAnswer || actionLoading) return;
 
-            <Text style={styles.emptyText}>
-              Você ainda não possui pedidos ou intercessões.
-            </Text>
-          </View>
-        ) : (
-          pedidos.map(item => (
-            <PedidoItem
-              key={item.item_key}
-              item={item}
-              onAnswer={handleOpenAnswer}
-              onEdit={prayer =>
-                navigation.navigate(
-                  'AddPrayerRequest',
-                  { prayer }
-                )
-              }
-              onShare={handleOpenShare}
-              onCompleteIntercession={handleOpenIntercession}
-            />
-          ))
-        )}
-      </ScrollView>
+  const prayer = prayerToAnswer;
 
+  try {
+    setActionLoading(true);
 
-      {/* ================================================
-          MODAL DE AGRADECIMENTO DO PROPRIETÁRIO
-      ================================================= */}
+    // Primeiro registra o agradecimento no backend.
+    await thankPrayerRequest(prayer.id);
 
-      <PrayerAnsweredModal
-        visible={modalVisible}
-        prayer={selected}
-        onClose={() => {
-          setModalVisible(false);
-          setSelected(null);
-        }}
-        onThank={handleThank}
-      />
+    // O backend confirmou. Agora cancelamos o lembrete local.
+    try {
+      await cancelPrayerNotification(prayer.id);
+    } catch (notificationError) {
+      console.warn(
+        'O agradecimento foi registrado, mas não foi possível cancelar a notificação:',
+        notificationError
+      );
+    }
 
+    // Remove o pedido da lista de pendentes.
+    setMyRequests(previous =>
+      previous.filter(item => item.id !== prayer.id)
+    );
 
-      {/* ================================================
-          MODAL DE COMPARTILHAMENTO
-      ================================================= */}
+    // Fecha e limpa o modal.
+    setAnswerModalVisible(false);
+    setPrayerToAnswer(null);
 
+    // Abre a tela de agradecimentos.
+    setTimeout(() => {
+      navigation.navigate('Thanks');
+    }, 200);
+
+  } catch (error) {
+    Alert.alert(
+      'Não foi possível concluir',
+      getErrorMessage(error)
+    );
+  } finally {
+    setActionLoading(false);
+  }
+}
+
+  // ------------------------------------------------
+  // CONCLUIR INTERCESSÃO
+  // ------------------------------------------------
+
+  function handleIntercessionSwipe(intercession) {
+    Alert.alert(
+      'Concluir intercessão',
+      'Você já orou por este pedido e deseja registrar essa conclusão?',
+      [
+        { text: 'Ainda não', style: 'cancel' },
+        {
+          text: 'Sim, já orei',
+          onPress: async () => {
+            try {
+              setActionLoading(true);
+
+              // IMPORTANTE:
+              // Aqui usamos o ID da intercessão,
+              // e não o ID do pedido original.
+
+              await completePrayerIntercession(intercession.id);
+
+              setIntercessions(previous =>
+                previous.filter(item => item.id !== intercession.id)
+              );
+
+              Alert.alert(
+                'Intercessão concluída',
+                'Obrigado por dedicar suas orações a esse pedido. O registro foi enviado ao seu histórico.'
+              );
+            } catch (error) {
+              Alert.alert(
+                'Não foi possível concluir',
+                getErrorMessage(error)
+              );
+            } finally {
+              setActionLoading(false);
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  // ------------------------------------------------
+  // MODAL DE COMPARTILHAMENTO
+  // ------------------------------------------------
+
+  function renderShareModal() {
+    return (
       <Modal
         visible={shareModalVisible}
         transparent
         animationType="fade"
         onRequestClose={() => {
-          if (!sharing) {
+          if (!actionLoading) {
             setShareModalVisible(false);
-            setPrayerToShare(null);
           }
         }}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-
-            <Text style={styles.shareTitle}>
-              {prayerToShare?.is_public
-                ? 'Deseja retirar este pedido do compartilhamento?'
-                : 'Quer tornar esse pedido público?'}
-            </Text>
-
-            {prayerToShare?.is_public ? (
-              <Text style={styles.modalDescription}>
-                Outras pessoas deixarão de encontrar este pedido na aba Compartilhar.
-              </Text>
-            ) : (
-              <>
-                <Text style={styles.modalDescription}>
-                  Seu pedido ficará disponível para que outras pessoas possam adotá-lo e orar por ele.
-                </Text>
-
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  style={styles.anonymousOption}
-                  onPress={() =>
-                    setShareAnonymous(prev => !prev)
-                  }
-                >
-                  <View
-                    style={[
-                      styles.checkSquare,
-                      shareAnonymous && styles.checkSquareActive,
-                    ]}
-                  >
-                    {shareAnonymous && (
-                      <Ionicons
-                        name="checkmark"
-                        size={16}
-                        color={Colors.white}
-                      />
-                    )}
-                  </View>
-
-                  <Text style={styles.anonymousText}>
-                    Compartilhar como anônimo
-                  </Text>
-                </TouchableOpacity>
-              </>
-            )}
-
-            <View style={styles.shareButtonsRow}>
-              <TouchableOpacity
-                style={styles.cancelShareBtn}
-                disabled={sharing}
-                onPress={() => {
-                  setShareModalVisible(false);
-                  setPrayerToShare(null);
-                }}
-              >
-                <Text style={styles.cancelBtnText}>
-                  Cancelar
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.confirmShareBtn}
-                disabled={sharing}
-                onPress={handleConfirmShare}
-              >
-                {sharing ? (
-                  <ActivityIndicator color={Colors.white} />
-                ) : (
-                  <Text style={styles.confirmBtnText}>
-                    {prayerToShare?.is_public
-                      ? 'Retirar'
-                      : 'Compartilhar'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-
-          </View>
-        </View>
-      </Modal>
-
-
-      {/* ================================================
-          MODAL DE CONCLUSÃO DA INTERCESSÃO
-      ================================================= */}
-
-      <Modal
-        visible={intercessionModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!completingIntercession) {
-            setIntercessionModalVisible(false);
-            setIntercessionToComplete(null);
-          }
-        }}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-
-            <View style={styles.completionIcon}>
+          <View style={styles.modalContainer}>
+            <View style={styles.modalIcon}>
               <Ionicons
-                name="hand-left"
-                size={28}
+                name="share-social-outline"
+                size={30}
                 color={Colors.primary}
               />
             </View>
 
-            <Text style={styles.shareTitle}>
-              Você já orou por este pedido?
+            <Text style={styles.modalTitle}>
+              Compartilhar pedido
             </Text>
 
             <Text style={styles.modalDescription}>
-              Ao confirmar, registraremos sua intercessão no seu histórico de agradecimentos. O pedido original continuará pertencendo ao seu autor.
+              Seu pedido ficará disponível para que outras pessoas possam interceder por você.
             </Text>
 
-            <View style={styles.shareButtonsRow}>
-              <TouchableOpacity
-                style={styles.cancelShareBtn}
-                disabled={completingIntercession}
-                onPress={() => {
-                  setIntercessionModalVisible(false);
-                  setIntercessionToComplete(null);
-                }}
-              >
-                <Text style={styles.cancelBtnText}>
-                  Ainda não
+            <View style={styles.anonymousOption}>
+              <View style={styles.anonymousTextContainer}>
+                <Text style={styles.anonymousTitle}>
+                  Compartilhar anonimamente
                 </Text>
-              </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.confirmShareBtn}
-                disabled={completingIntercession}
-                onPress={handleCompleteIntercession}
-              >
-                {completingIntercession ? (
-                  <ActivityIndicator color={Colors.white} />
-                ) : (
-                  <Text style={styles.confirmBtnText}>
-                    Sim, orei
-                  </Text>
-                )}
-              </TouchableOpacity>
+                <Text style={styles.anonymousDescription}>
+                  Seu nome não será exibido para outras pessoas.
+                </Text>
+              </View>
+
+              <Switch
+                value={shareAnonymous}
+                onValueChange={setShareAnonymous}
+                trackColor={{
+                  false: '#D1D5DB',
+                  true: Colors.primary,
+                }}
+                thumbColor={Colors.white}
+                disabled={actionLoading}
+              />
             </View>
 
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                actionLoading && styles.disabledButton,
+              ]}
+              onPress={handleConfirmShare}
+              disabled={actionLoading}
+            >
+              {actionLoading ? (
+                <ActivityIndicator color={Colors.white} />
+              ) : (
+                <Text style={styles.primaryButtonText}>
+                  Confirmar compartilhamento
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.cancelButton}
+              onPress={() => {
+                setShareModalVisible(false);
+                setSelectedPrayer(null);
+              }}
+              disabled={actionLoading}
+            >
+              <Text style={styles.cancelButtonText}>
+                Cancelar
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
+    );
+  }
 
+  // ------------------------------------------------
+  // RENDERIZAÇÃO
+  // ------------------------------------------------
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator
+            size="large"
+            color={Colors.primary}
+          />
+          <Text style={styles.loadingText}>
+            Carregando seus pedidos...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.headerTitle}>
+            Pedidos
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          style={styles.addButton}
+          onPress={handleAddPrayer}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name="add"
+            size={25}
+            color={Colors.white}
+          />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadData(true)}
+            colors={[Colors.primary]}
+            tintColor={Colors.primary}
+          />
+        }
+      >
+        {/* MEUS PEDIDOS */}
+
+        {/* <View style={styles.sectionHeader}>
+          <View style={styles.sectionTitleContainer}>
+            <Ionicons
+              name="person-outline"
+              size={20}
+              color={Colors.primary}
+            />
+            <Text style={styles.sectionTitle}>
+              Meus pedidos
+            </Text>
+          </View>
+
+          <Text style={styles.countBadge}>
+            {myRequests.length}
+          </Text>
+        </View> */}
+
+        {requestError ? (
+          <View style={styles.errorContainer}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={20}
+              color="#DC2626"
+            />
+            <Text style={styles.errorText}>
+              Não foi possível carregar seus pedidos: {requestError}
+            </Text>
+
+            <TouchableOpacity onPress={() => loadData()}>
+              <Text style={styles.retryText}>Tentar novamente</Text>
+            </TouchableOpacity>
+          </View>
+        ) : myRequests.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons
+              name="chatbubble-ellipses-outline"
+              size={38}
+              color={Colors.textMuted}
+            />
+
+            <Text style={styles.emptyTitle}>
+              Nenhum pedido registrado
+            </Text>
+
+            <Text style={styles.emptyDescription}>
+              Quando você criar um pedido de oração, ele aparecerá aqui.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.emptyButton}
+              onPress={handleAddPrayer}
+            >
+              <Text style={styles.emptyButtonText}>
+                Criar meu primeiro pedido
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          myRequests.map(prayer => (
+            <PrayerCard
+              key={`request-${prayer.id}`}
+              item={prayer}
+              type="request"
+              onPress={() => handleEditPrayer(prayer)}
+              onSwipeAction={handleMyRequestSwipe}
+              onAnswer={handleAnswerPrayer}
+            />
+          ))
+        )}
+
+        {/* INTERCESSÕES */}
+
+        {/* <View style={[styles.sectionHeader, styles.secondSection]}>
+          <View style={styles.sectionTitleContainer}>
+            <Ionicons
+              name="heart-outline"
+              size={20}
+              color="#16A34A"
+            />
+            <Text style={styles.sectionTitle}>
+              Intercessões
+            </Text>
+          </View>
+
+          <Text style={styles.countBadge}>
+            {intercessions.length}
+          </Text>
+        </View> */}
+
+        <Text style={styles.sectionDescription}>
+          Pedidos de outras pessoas pelos quais você decidiu orar.
+        </Text>
+
+        {intercessionError ? (
+          <View style={styles.errorContainer}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={20}
+              color="#DC2626"
+            />
+            <Text style={styles.errorText}>
+              Não foi possível carregar as intercessões: {intercessionError}
+            </Text>
+
+            <TouchableOpacity onPress={() => loadData()}>
+              <Text style={styles.retryText}>Tentar novamente</Text>
+            </TouchableOpacity>
+          </View>
+        ) : intercessions.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons
+              name="heart-outline"
+              size={38}
+              color={Colors.textMuted}
+            />
+
+            <Text style={styles.emptyTitle}>
+              Nenhuma intercessão pendente
+            </Text>
+
+            <Text style={styles.emptyDescription}>
+              Quando você assumir um pedido na área de compartilhamento, ele aparecerá aqui.
+            </Text>
+          </View>
+        ) : (
+          intercessions.map(intercession => (
+            <PrayerCard
+              key={`intercession-${intercession.id}`}
+              item={intercession}
+              type="intercession"
+              onSwipeAction={handleIntercessionSwipe}
+            />
+          ))
+        )}
+
+        <View style={styles.bottomSpacing} />
+      </ScrollView>
+
+      {/* Modal original de confirmação do agradecimento */}
+      <PrayerAnsweredModal
+        visible={answerModalVisible}
+        prayer={prayerToAnswer}
+        onClose={() => {
+          if (actionLoading) return;
+        
+          setAnswerModalVisible(false);
+          setPrayerToAnswer(null);
+        }}
+        onThank={handleThank}
+      />
+
+      {/* Modal de compartilhamento */}
+      {renderShareModal()}
+
+      {actionLoading && (
+        <View style={styles.actionLoadingOverlay}>
+          <ActivityIndicator
+            size="large"
+            color={Colors.primary}
+          />
+        </View>
+      )}
     </SafeAreaView>
   );
 }
 
-
-// ======================================================
+// --------------------------------------------------
 // ESTILOS
-// ======================================================
+// --------------------------------------------------
 
 const styles = StyleSheet.create({
-  safe: {
+  safeArea: {
     flex: 1,
     backgroundColor: Colors.background,
   },
 
-  center: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingTop: 40,
-    paddingBottom: 8,
+    alignItems: 'center',
+    paddingTop: 24,
+    paddingBottom: 20,
   },
 
   headerTitle: {
-    fontSize: 18,
+    textAlign: 'center',
+    fontSize: 24,
     fontWeight: '700',
     color: Colors.text,
+    justifyContent: 'center'
   },
 
   addButton: {
     position: 'absolute',
-    right: 24,
-    paddingTop: 5,
-  },
-
-  searchWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-    marginHorizontal: 24,
-    marginVertical: 12,
-    paddingHorizontal: 16,
-    height: 44,
-    borderRadius: 24,
-  },
-
-  searchInput: {
-    flex: 1,
-    marginLeft: 12,
-    fontSize: 14,
-    color: Colors.text,
-  },
-
-  list: {
-    flex: 1,
-  },
-
-  listContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 16,
-  },
-
-  item: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    backgroundColor: Colors.white,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: Colors.textMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-
-  content: {
-    flex: 1,
-    paddingRight: 12,
-  },
-
-  name: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.text,
-    marginBottom: 4,
-  },
-
-  description: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-    lineHeight: 16,
-  },
-
-  intercessionAuthor: {
-    fontSize: 10,
-    color: Colors.primary,
-    marginTop: 5,
-  },
-
-  publicLabel: {
-    fontSize: 10,
-    color: '#2563EB',
-    marginTop: 5,
-  },
-
-  meta: {
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    gap: 8,
-  },
-
-  time: {
-    fontSize: 12,
-    color: Colors.text,
-  },
-
-  checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: '#D6D3D1',
+    right: 20,
+    width: 45,
+    height: 45,
+    borderRadius: 14,
     backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
 
-  intercessionCheckbox: {
+  scrollView: {
+    flex: 1,
+  },
+
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 5,
+  },
+
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    marginBottom: 14,
+  },
+
+  sectionTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.text,
+    display: 'none'
+  },
+
+  countBadge: {
+    position: 'absolute',
+    right: 10,
+    minWidth: 27,
+    height: 27,
+    paddingHorizontal: 8,
+    borderRadius: 14,
     backgroundColor: '#EFF6FF',
+    color: Colors.primary,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    fontSize: 13,
+    fontWeight: '700',
+    overflow: 'hidden',
+  },
+
+  secondSection: {
+    marginTop: 30,
+  },
+
+  sectionDescription: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: -7,
+    marginBottom: 14,
+  },
+
+  prayerCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 16,
+    marginBottom: 13,
+  },
+
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+
+  cardTitleContainer: {
+    flex: 1,
+  },
+
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+
+  categoryText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 5,
+  },
+
+  privateBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 20,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+
+  privateBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#6B7280',
+  },
+
+  publicBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DBEAFE',
+    borderRadius: 20,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+
+  publicBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+
+  intercessionBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCFCE7',
+    borderRadius: 20,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+
+  intercessionBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#15803D',
+  },
+
+  cardDescription: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: Colors.textSecondary,
+    marginTop: 13,
+  },
+
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 15,
+  },
+
+  cardFooterDetails: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    flex: 1,
+  },
+
+  answerCheckbox: {
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: '#D6D3D1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.white,
+  },
+
+  answerCheckboxActive: {
+    backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
 
+  cardInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+
+  cardInfoText: {
+    fontSize: 12,
+    color: Colors.textMuted,
+  },
+
+  authorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 13,
+    paddingTop: 11,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+
+  authorText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+
+  cardHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    marginTop: 12,
+  },
+
+  cardHintText: {
+    fontSize: 10,
+    color: Colors.textMuted,
+  },
+
   swipeAction: {
-    backgroundColor: '#2563EB',
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: 105,
     justifyContent: 'center',
     alignItems: 'center',
-    width: 100,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
+    gap: 7,
   },
 
-  swipeActionRemove: {
-    backgroundColor: '#DC2626',
+  swipeActionText: {
+    color: Colors.white,
+    fontSize: 12,
+    fontWeight: '700',
   },
 
-  swipeText: {
-    color: '#FFF',
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 4,
-    textAlign: 'center',
-    paddingHorizontal: 4,
+  swipeContainer: {
+  position: 'relative',
+  overflow: 'hidden',
+  borderRadius: 16,
+  marginBottom: 13,
+  },
+
+  swipeableCard: {
+    width: '100%',
+    zIndex: 1,
   },
 
   emptyContainer: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 25,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    marginTop: 100,
-    gap: 12,
+    marginBottom: 12,
   },
 
-  emptyText: {
-    fontSize: 13,
-    color: Colors.textSecondary,
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.text,
+    marginTop: 12,
     textAlign: 'center',
   },
 
-  // Modais
+  emptyDescription: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 7,
+  },
+
+  emptyButton: {
+    backgroundColor: Colors.primary,
+    borderRadius: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    marginTop: 17,
+  },
+
+  emptyButtonText: {
+    color: Colors.white,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+
+  errorContainer: {
+    backgroundColor: '#FEF2F2',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    padding: 15,
+    marginBottom: 15,
+  },
+
+  errorText: {
+    color: '#991B1B',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 7,
+  },
+
+  retryText: {
+    color: Colors.primary,
+    fontWeight: '700',
+    fontSize: 13,
+    marginTop: 10,
+  },
+
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  loadingText: {
+    color: Colors.textSecondary,
+    marginTop: 12,
+    fontSize: 14,
+  },
+
+  bottomSpacing: {
+    height: 35,
+  },
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    backgroundColor: 'rgba(0,0,0,0.50)',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    padding: 22,
   },
 
-  modalContent: {
+  modalContainer: {
     width: '100%',
+    maxWidth: 400,
     backgroundColor: Colors.white,
-    borderRadius: 24,
-    padding: 24,
-    gap: 20,
+    borderRadius: 20,
+    padding: 23,
+    alignItems: 'center',
   },
 
-  shareTitle: {
-    fontSize: 16,
-    fontWeight: '600',
+  modalIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#EFF6FF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+
+  modalTitle: {
+    fontSize: 19,
+    fontWeight: '700',
     color: Colors.text,
-    textAlign: 'center',
   },
 
   modalDescription: {
     fontSize: 13,
-    lineHeight: 19,
-    color: Colors.textSecondary,
+    lineHeight: 20,
     textAlign: 'center',
+    color: Colors.textSecondary,
+    marginTop: 9,
   },
 
   anonymousOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-
-  checkSquare: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: '#D6D3D1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  checkSquareActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-
-  anonymousText: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-  },
-
-  shareButtonsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 8,
-  },
-
-  cancelShareBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
+    justifyContent: 'space-between',
+    width: '100%',
     backgroundColor: Colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 13,
+    padding: 14,
+    marginTop: 22,
+    marginBottom: 20,
   },
 
-  cancelBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-
-  confirmShareBtn: {
+  anonymousTextContainer: {
     flex: 1,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingRight: 10,
   },
 
-  confirmBtnText: {
+  anonymousTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+
+  anonymousDescription: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: Colors.textSecondary,
+    marginTop: 5,
+  },
+
+  primaryButton: {
+    width: '100%',
+    backgroundColor: Colors.primary,
+    borderRadius: 12,
+    paddingVertical: 15,
+    alignItems: 'center',
+  },
+
+  primaryButtonText: {
+    color: Colors.white,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  disabledButton: {
+    opacity: 0.6,
+  },
+
+  cancelButton: {
+    paddingVertical: 13,
+    marginTop: 5,
+  },
+
+  cancelButtonText: {
+    color: Colors.textSecondary,
     fontSize: 14,
     fontWeight: '600',
-    color: Colors.white,
   },
 
-  completionIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
+  actionLoadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(255,255,255,0.35)',
     justifyContent: 'center',
-    alignSelf: 'center',
+    alignItems: 'center',
   },
 });

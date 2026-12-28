@@ -357,6 +357,44 @@ export async function getAlarms() {
   }
 }
 
+
+export async function migrateAlarmNotifications(alarms) {
+  const migrationKey =
+    `${getCurrentAlarmsKey()}_expo_notifications_migrated_v1`;
+
+  const alreadyMigrated =
+    await AsyncStorage.getItem(migrationKey);
+
+  if (alreadyMigrated === 'done') {
+    return {
+      migrated: false,
+      scheduled: 0,
+    };
+  }
+
+  const activeAlarms = (Array.isArray(alarms) ? alarms : [])
+    .filter(alarm => alarm.enabled && alarm.id);
+
+  let scheduled = 0;
+
+  // Processa um por vez para evitar solicitações
+  // simultâneas de permissões no Android.
+  for (const alarm of activeAlarms) {
+    await scheduleAlarmNotifications(alarm);
+    scheduled += 1;
+  }
+
+  // Só registra a migração como concluída quando
+  // todos os alarmes ativos forem agendados.
+  await AsyncStorage.setItem(migrationKey, 'done');
+
+  return {
+    migrated: true,
+    scheduled,
+  };
+}
+
+
 export async function createAlarm(alarm) {
   const normalized = normalizeAlarm({
     ...alarm,

@@ -2,7 +2,7 @@
   "expo": {
     "name": "k3sher",
     "slug": "k3sher",
-    "version": "2.0.7",
+    "version": "2.0.8",
     "orientation": "portrait",
     "icon": "./src/assets/logo/icon.png",
     "userInterfaceStyle": "light",
@@ -20,15 +20,13 @@
       },
       "package": "br.com.k3sher.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 20,
+      "versionCode": 21,
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
         "VIBRATE",
         "WAKE_LOCK",
-        "USE_EXACT_ALARM",
         "SCHEDULE_EXACT_ALARM",
-        "POST_NOTIFICATIONS",
-        "USE_FULL_SCREEN_INTENT"
+        "POST_NOTIFICATIONS"
       ]
     },
     "web": {
@@ -45,7 +43,7 @@
         }
       ],
       [
-      "expo-splash-screen",
+        "expo-splash-screen",
         {
           "image": "./src/assets/logo/icon.png",
           "imageWidth": 200,
@@ -56,7 +54,8 @@
       "expo-audio",
       "expo-status-bar",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      "expo-secure-store"
     ],
     "extra": {
       "eas": {

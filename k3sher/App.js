@@ -43,6 +43,15 @@ if (Platform.OS !== 'web') {
   });
 }
 
+const AUTHENTICATION_ROUTES = [
+  'Login',
+  'RegisterStart',
+  'EmailVerification',
+  'RegisterComplete',
+  'ForgotPassword',
+  'ResetPassword',
+];
+
 function navigateToAlarmRinging(response, pendingResponseRef) {
   if (!response) return;
 
@@ -70,6 +79,79 @@ function navigateToAlarmRinging(response, pendingResponseRef) {
   );
 }
 
+function navigateToGroupChat(response, pendingResponseRef) {
+  if (!response) return;
+
+  const notification = response.notification;
+  const content = notification?.request?.content;
+  const data = content?.data || {};
+
+  if (data.type !== 'group_message' || !data.groupId) return;
+
+  const currentRoute = navigationRef.getCurrentRoute()?.name;
+
+  // Aguarda a autenticação antes de abrir o grupo.
+  if (
+    !navigationRef.isReady() ||
+    AUTHENTICATION_ROUTES.includes(currentRoute)
+  ) {
+    pendingResponseRef.current = response;
+    return;
+  }
+
+  navigationRef.navigate('GroupChatScreen', {
+    group: {
+      id: data.groupId,
+      name: data.groupName || 'Grupo',
+      participants: 0,
+    },
+  });
+
+  Notifications.clearLastNotificationResponseAsync().catch(
+    error => console.warn('Erro ao limpar resposta:', error)
+  );
+}
+
+function handleNotificationResponse(response, pendingResponseRef) {
+  if (!response) return;
+
+  const data =
+    response.notification?.request?.content?.data || {};
+
+  // Mantém prioridade e compatibilidade com as notificações de alarmes.
+  if (data.alarmId) {
+    navigateToAlarmRinging(response, pendingResponseRef);
+    return;
+  }
+
+  if (data.type === 'group_message') {
+    navigateToGroupChat(response, pendingResponseRef);
+  }
+}
+
+function processPendingNotification(pendingResponseRef) {
+  const pending = pendingResponseRef.current;
+
+  if (!pending || !navigationRef.isReady()) return;
+
+  const data =
+    pending.notification?.request?.content?.data || {};
+
+  const currentRoute = navigationRef.getCurrentRoute()?.name;
+
+  // Não abre mensagens enquanto o usuário estiver na autenticação.
+  if (
+    data.type === 'group_message' &&
+    AUTHENTICATION_ROUTES.includes(currentRoute)
+  ) {
+    return;
+  }
+
+  pendingResponseRef.current = null;
+
+  handleNotificationResponse(pending, pendingResponseRef);
+}
+
 export default function App() {
 
   const pendingResponseRef = useRef(null);
@@ -86,7 +168,8 @@ export default function App() {
     'GroupSettingsScreen',
     'JoinGroupScreen',
     'GroupChatScreen',
-    'CreateGroupScreen'
+    'CreateGroupScreen',
+    'AddPrayerRequest'
   ];
   
   const showSupportButton = !authRoutes.includes(currentRoute);
@@ -116,60 +199,57 @@ export default function App() {
   }, []);
 
   // Lida com o clique na notificação
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      return;
-    }
+useEffect(() => {
+  if (Platform.OS === 'web') {
+    return;
+  }
 
-    const subscription =
-      Notifications.addNotificationResponseReceivedListener(
-        (response) => {
-          navigateToAlarmRinging(response, pendingResponseRef);
-        }
+  const subscription =
+    Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        handleNotificationResponse(response, pendingResponseRef);
+      }
+    );
+
+  Notifications.getLastNotificationResponseAsync()
+    .then((response) => {
+      if (response) {
+        handleNotificationResponse(response, pendingResponseRef);
+      }
+    })
+    .catch((error) => {
+      console.warn(
+        'Erro ao recuperar última notificação:',
+        error
       );
+    });
 
-    Notifications.getLastNotificationResponseAsync()
-      .then((response) => {
-        if (response) {
-          navigateToAlarmRinging(response, pendingResponseRef);
-        }
-      })
-      .catch((error) => {
-        console.warn(
-          'Erro ao recuperar última notificação:',
-          error
-        );
-      });
-
-    return () => subscription.remove();
-  }, []);
+  return () => subscription.remove();
+}, []);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <NavigationContainer 
           ref={navigationRef} 
-        onStateChange={() => {
-          const routeName = navigationRef.current?.getCurrentRoute()?.name;
-          if (routeName) {
+            onStateChange={() => {
+            const routeName = navigationRef.current?.getCurrentRoute()?.name;
+
+            if (routeName) {
+              setCurrentRoute(routeName);
+            }
+          
+            processPendingNotification(pendingResponseRef);
+          }}
+
+          onReady={() => {
+            const routeName =
+              navigationRef.current?.getCurrentRoute()?.name || 'Login';
+          
             setCurrentRoute(routeName);
-          }
-        }}
-        onReady={() => {
-          // Captura a rota inicial assim que estiver pronto
-          setCurrentRoute(navigationRef.current?.getCurrentRoute()?.name || 'Login');
-
-          const pending = pendingResponseRef.current;
-
-          if (pending) {
-            pendingResponseRef.current = null;
-
-            navigateToAlarmRinging(
-              pending,
-              pendingResponseRef
-            );
-          }
-        }}>
+          
+            processPendingNotification(pendingResponseRef);
+          }}>
         <Stack.Navigator
           initialRouteName="Login"
           screenOptions={{ headerShown: false }}

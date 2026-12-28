@@ -1,5 +1,9 @@
 
 import api from './api';
+import {
+  registerPushDevice,
+  unregisterPushDevice,
+} from './pushNotifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { auth } from './firebase';
@@ -54,6 +58,17 @@ export const criarSessaoBackendFirebase = async () => {
     await AsyncStorage.setItem(TOKEN_KEY, access);
     await AsyncStorage.setItem(REFRESH_KEY, refresh);
 
+    // Registra o dispositivo para receber notificações push.
+    // Uma falha no push não deve impedir o login.
+    try {
+      await registerPushDevice();
+    } catch (pushError) {
+      console.warn(
+        '[Push] Não foi possível registrar o dispositivo:',
+        pushError.message,
+      );
+    }
+
     return response.data;
 
   } catch (error) {
@@ -87,6 +102,16 @@ export const login = async (email, password) => {
 // Encerra as duas sessões.
 export const logout = async () => {
   try {
+    // Tenta desativar o dispositivo enquanto o JWT ainda está disponível.
+    try {
+      await unregisterPushDevice();
+    } catch (pushError) {
+      console.warn(
+        '[Push] Não foi possível desativar o dispositivo:',
+        pushError.message,
+      );
+    }
+
     await sairFirebase();
   } finally {
     await AsyncStorage.multiRemove([TOKEN_KEY, REFRESH_KEY]);

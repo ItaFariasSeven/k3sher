@@ -275,6 +275,7 @@ const styles = StyleSheet.create({
   headerTitleContainer: { flex: 1, alignItems: 'center' },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.text },
   giftButton: { 
+    display: 'none',
     width: 44, 
     height: 44, 
     borderRadius: 22, 

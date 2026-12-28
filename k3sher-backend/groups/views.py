@@ -8,6 +8,9 @@ from django.contrib.auth import get_user_model
 from .models import Group, Message
 from .serializers import GroupSerializer, MessageSerializer
 
+from django.db import transaction
+from .push_notifications import send_group_message_push
+
 User = get_user_model()
 
 class GroupViewSet(viewsets.ModelViewSet):
@@ -84,7 +87,7 @@ class GroupViewSet(viewsets.ModelViewSet):
         group = self.get_object()
 
         if request.method == 'GET':
-            # Retorna cronologicamente para o Chat
+            # Retorna as mais recentes primeiro, compatível com FlatList inverted.
             messages = group.messages.all().order_by('created_at')
             
             page = self.paginate_queryset(messages)
@@ -100,6 +103,22 @@ class GroupViewSet(viewsets.ModelViewSet):
             if not text:
                 return Response({'detail': 'A mensagem não pode estar vazia.'}, status=status.HTTP_400_BAD_REQUEST)
 
-            message = Message.objects.create(group=group, author=request.user, text=text)
-            serializer = MessageSerializer(message, context={'request': request})
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            message = Message.objects.create(
+                group=group,
+                author=request.user,
+                text=text,
+            )
+
+            transaction.on_commit(
+                lambda: send_group_message_push(group, message)
+            )
+
+            serializer = MessageSerializer(
+                message,
+                context={'request': request},
+            )
+
+            return Response(
+                serializer.data,
+                status=status.HTTP_201_CREATED,
+            )

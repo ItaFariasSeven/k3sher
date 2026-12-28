@@ -17,7 +17,7 @@ from .serializers import (
     VerifyCodeSerializer,
     ResetPasswordSerializer,
 )
-from .models import VerificationCode
+from .models import VerificationCode, PushDevice
 import resend
 import logging
 from django.conf import settings
@@ -499,3 +499,72 @@ class FirebaseSessionView(APIView):
             'refresh': str(refresh),
             'user': UserSerializer(user).data
         }, status=status.HTTP_200_OK)
+
+class RegisterPushDeviceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        expo_push_token = request.data.get('expo_push_token', '').strip()
+        platform = request.data.get('platform', '').strip().lower()
+
+        if not expo_push_token:
+            return Response(
+                {'detail': 'Token push não fornecido.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if platform not in ['android', 'ios']:
+            return Response(
+                {'detail': 'Plataforma inválida.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if len(expo_push_token) > 255:
+            return Response(
+                {'detail': 'Token push inválido.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        device, created = PushDevice.objects.update_or_create(
+            expo_push_token=expo_push_token,
+            defaults={
+                'user': request.user,
+                'platform': platform,
+                'is_active': True,
+                'last_seen': timezone.now(),
+            }
+        )
+
+        return Response(
+            {
+                'detail': 'Dispositivo registrado com sucesso.',
+                'created': created,
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class UnregisterPushDeviceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        expo_push_token = request.data.get('expo_push_token', '').strip()
+
+        if not expo_push_token:
+            return Response(
+                {'detail': 'Token push não fornecido.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        PushDevice.objects.filter(
+            user=request.user,
+            expo_push_token=expo_push_token,
+        ).update(
+            is_active=False,
+            last_seen=timezone.now(),
+        )
+
+        return Response(
+            {'detail': 'Dispositivo desativado com sucesso.'},
+            status=status.HTTP_200_OK
+        )

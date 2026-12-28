@@ -63,3 +63,38 @@ class VerificationCode(models.Model):
     @property
     def is_valid(self):
         return not self.used and not self.is_expired
+
+
+class PushDevice(models.Model):
+    PLATFORM_CHOICES = [
+        ('android', 'Android'),
+        ('ios', 'iOS'),
+    ]
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='push_devices'
+    )
+
+    expo_push_token = models.CharField(
+        max_length=255,
+        unique=True
+    )
+
+    platform = models.CharField(
+        max_length=10,
+        choices=PLATFORM_CHOICES
+    )
+
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    last_seen = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-last_seen']
+
+    def __str__(self):
+        return f'{self.user.email} - {self.platform}'
